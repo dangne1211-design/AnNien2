@@ -15,6 +15,7 @@ import {
   Loader2,
   MapPin,
   Meh,
+  MessageCircle,
   Navigation,
   Paperclip,
   PhoneCall,
@@ -52,14 +53,16 @@ import { RankProgressCard } from './RankProgressCard';
 import { ShiftPayoutStrip } from './ShiftPayoutStrip';
 import { VolunteerTierProgressScreen } from './VolunteerTierDashboard';
 import { VolunteerWalletTab } from './VolunteerWalletTab';
+import { DirectChatHub } from '../shared/DirectChatHub';
 
-type VolunteerTab = 'shifts' | 'active' | 'wallet' | 'profile';
+type VolunteerTab = 'shifts' | 'active' | 'wallet' | 'chat' | 'profile';
 type ShiftFilter = 'assigned' | 'available' | 'completed';
 
 const VOLUNTEER_TAB_ORDER: readonly VolunteerTab[] = [
   'shifts',
   'active',
   'wallet',
+  'chat',
   'profile',
 ];
 const SHIFT_FILTER_ORDER: readonly ShiftFilter[] = [
@@ -179,6 +182,7 @@ export const VolunteerView: React.FC = () => {
     syncingScope,
     refreshAppData,
     showToast,
+    unreadDirectChatCount,
   } = useAnNhien();
 
   const isScheduleLoading =
@@ -551,6 +555,28 @@ export const VolunteerView: React.FC = () => {
                   />
                   <span>Ví thu nhập</span>
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('chat')}
+                className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between gap-2 text-sm font-bold transition-colors ${
+                  tab === 'chat'
+                    ? 'bg-[#1F1C19] text-[#FFFDFA]'
+                    : 'text-[#5A534B] hover:text-[#1F1C19] hover:bg-[#F5EFE6]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <MessageCircle
+                    className={`w-4 h-4 ${tab === 'chat' ? 'text-[#D8B986]' : 'text-[#8B7355]'}`}
+                  />
+                  <span>Trò chuyện</span>
+                </span>
+                {unreadDirectChatCount > 0 && (
+                  <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#B85A32] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadDirectChatCount}
+                  </span>
+                )}
               </button>
 
               <button
@@ -2226,6 +2252,8 @@ export const VolunteerView: React.FC = () => {
             </div>
           </div>
         )}
+
+        {tab === 'chat' && <DirectChatHub currentRole="volunteer" />}
         </AnimatedTabPanel>
         </div>
       </div>
@@ -2299,11 +2327,11 @@ export const VolunteerView: React.FC = () => {
         </div>
       </AnimatedBottomSheet>
 
-      {/* Bottom Tab Bar (4 concise tabs — Mobile / Phone frame only) */}
+      {/* Bottom Tab Bar (5 concise tabs — Mobile / Phone frame only) */}
       {!isDesktopLayout && (
       <nav
         aria-label="Điều hướng Cộng tác viên"
-        className="absolute inset-x-0 bottom-0 bg-[#FFFDFA]/95 backdrop-blur-md border-t border-[#E5DDD0] grid grid-cols-4 h-16 px-1"
+        className="absolute inset-x-0 bottom-0 bg-[#FFFDFA]/95 backdrop-blur-md border-t border-[#E5DDD0] grid grid-cols-5 h-16 px-0.5"
       >
         <button
           type="button"
@@ -2316,11 +2344,11 @@ export const VolunteerView: React.FC = () => {
             <motion.span
               layoutId="volunteer-tab-indicator"
               transition={SPRING_SNAPPY}
-              className="absolute top-0 w-8 h-0.5 rounded-full bg-[#B85A32]"
+              className="absolute top-0 w-7 h-0.5 rounded-full bg-[#B85A32]"
             />
           )}
           <Briefcase className="w-5 h-5 stroke-[1.75]" />
-          <span className="text-[11px] font-bold whitespace-nowrap">Lịch ca</span>
+          <span className="text-[10.5px] font-bold whitespace-nowrap">Lịch ca</span>
         </button>
 
         <button
@@ -2334,7 +2362,7 @@ export const VolunteerView: React.FC = () => {
             <motion.span
               layoutId="volunteer-tab-indicator"
               transition={SPRING_SNAPPY}
-              className="absolute top-0 w-8 h-0.5 rounded-full bg-[#B85A32]"
+              className="absolute top-0 w-7 h-0.5 rounded-full bg-[#B85A32]"
             />
           )}
           <div className="relative">
@@ -2345,7 +2373,7 @@ export const VolunteerView: React.FC = () => {
               </span>
             )}
           </div>
-          <span className="text-[11px] font-bold whitespace-nowrap">Đang làm</span>
+          <span className="text-[10.5px] font-bold whitespace-nowrap">Đang làm</span>
         </button>
 
         <button
@@ -2359,11 +2387,36 @@ export const VolunteerView: React.FC = () => {
             <motion.span
               layoutId="volunteer-tab-indicator"
               transition={SPRING_SNAPPY}
-              className="absolute top-0 w-8 h-0.5 rounded-full bg-[#B85A32]"
+              className="absolute top-0 w-7 h-0.5 rounded-full bg-[#B85A32]"
             />
           )}
           <Wallet className="w-5 h-5 stroke-[1.75]" />
-          <span className="text-[11px] font-bold whitespace-nowrap">Ví thu nhập</span>
+          <span className="text-[10.5px] font-bold whitespace-nowrap">Ví</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('chat')}
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors ${
+            tab === 'chat' ? 'text-[#B85A32]' : 'text-[#7D756B] hover:text-[#1F1C19]'
+          }`}
+        >
+          {tab === 'chat' && (
+            <motion.span
+              layoutId="volunteer-tab-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 w-7 h-0.5 rounded-full bg-[#B85A32]"
+            />
+          )}
+          <div className="relative">
+            <MessageCircle className="w-5 h-5 stroke-[1.75]" />
+            {unreadDirectChatCount > 0 && (
+              <span className="absolute -top-1 -right-2.5 min-w-[16px] px-1 rounded bg-[#B85A32] text-white text-[9px] font-bold leading-tight text-center tabular-nums">
+                {unreadDirectChatCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[10.5px] font-bold whitespace-nowrap">Trò chuyện</span>
         </button>
 
         <button
@@ -2377,7 +2430,7 @@ export const VolunteerView: React.FC = () => {
             <motion.span
               layoutId="volunteer-tab-indicator"
               transition={SPRING_SNAPPY}
-              className="absolute top-0 w-8 h-0.5 rounded-full bg-[#B85A32]"
+              className="absolute top-0 w-7 h-0.5 rounded-full bg-[#B85A32]"
             />
           )}
           <div className="relative">
@@ -2388,7 +2441,7 @@ export const VolunteerView: React.FC = () => {
               </span>
             )}
           </div>
-          <span className="text-[11px] font-bold whitespace-nowrap">Hồ sơ</span>
+          <span className="text-[10.5px] font-bold whitespace-nowrap">Hồ sơ</span>
         </button>
       </nav>
       )}

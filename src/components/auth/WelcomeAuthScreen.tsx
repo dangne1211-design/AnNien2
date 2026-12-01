@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
+  Check,
   ChevronRight,
+  Database,
+  FilePlus2,
   Loader2,
   Lock,
   LogIn,
@@ -12,6 +15,7 @@ import {
 import { useAnNhien } from '../../context/AnNhienContext';
 import { useAuth } from '../../context/AuthContext';
 import { ASSETS } from '../../data/initialData';
+import type { StarterDataMode } from '../../lib/firestoreRepo';
 import { UserRole } from '../../types/annhien';
 import { SafeImage } from '../SafeImage';
 import {
@@ -26,7 +30,7 @@ import { PWAInstallButton } from '../shared/PWAInstallButton';
 interface WelcomeAuthScreenProps {
   mode: 'login' | 'onboarding' | 'admin_gate';
   onEnterDemo: () => void;
-  onSelectRole: (role: UserRole) => Promise<void>;
+  onSelectRole: (role: UserRole, starterMode?: StarterDataMode) => Promise<void>;
   onOpenAdminPin: () => void;
 }
 
@@ -70,9 +74,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
   onOpenAdminPin,
 }) => {
   const { user, authError, signInWithGoogle, signOut } = useAuth();
-  const { isDesktopLayout } = useAnNhien();
+  const { isDesktopLayout, isVerifiedAdmin } = useAnNhien();
   const [signingIn, setSigningIn] = useState(false);
   const [savingRole, setSavingRole] = useState<UserRole | null>(null);
+  const [starterMode, setStarterMode] = useState<StarterDataMode>('starter_sample');
 
   const handleGoogleSignIn = async () => {
     setSigningIn(true);
@@ -86,7 +91,7 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
   const handleRolePick = async (role: UserRole) => {
     setSavingRole(role);
     try {
-      await onSelectRole(role);
+      await onSelectRole(role, starterMode);
     } finally {
       setSavingRole(null);
     }
@@ -210,36 +215,114 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             </button>
           </StaggerItem>
 
-          <StaggerItem className={isDesktopLayout ? 'py-7 space-y-2 max-w-[680px]' : 'py-5 space-y-1.5'}>
+          <StaggerItem className={isDesktopLayout ? 'py-6 space-y-2 max-w-[720px]' : 'py-4 space-y-1.5'}>
             <p className="text-[11px] font-semibold tracking-[0.06em] uppercase text-[#8B7355]">
-              Tài khoản độc lập · Không bắt buộc liên kết
+              Bước 1 · Chọn dữ liệu khởi tạo &amp; vai trò
             </p>
             <h1
               className={`font-editorial font-semibold text-[#1F1C19] leading-snug ${
-                isDesktopLayout ? 'text-[32px]' : 'text-[24px]'
+                isDesktopLayout ? 'text-[30px]' : 'text-[23px]'
               }`}
             >
               Bạn sử dụng An Niên với vai trò nào?
             </h1>
             <p className="text-[13px] text-[#5A534B] leading-relaxed">
-              Tài khoản Google này hoạt động hoàn toàn độc lập ngay sau khi chọn vai trò, không bắt buộc liên kết với người dùng khác lúc khởi tạo. Bạn có thể tự kết nối gia đình hoặc đổi vai trò bất cứ lúc nào.
+              Dữ liệu tài khoản này được đồng bộ thời gian thực trên Cloud Firestore, tách biệt hoàn toàn với chế độ Demo. Bạn có thể chọn bắt đầu trắng hoặc nạp sẵn dữ liệu mẫu trước khi chọn vai trò.
             </p>
+          </StaggerItem>
+
+          {/* First-time Starter Data Selector */}
+          <StaggerItem className="mb-4">
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={savingRole !== null}
+                onClick={() => setStarterMode('starter_sample')}
+                className={`min-h-[76px] p-3.5 rounded-[18px] border text-left transition-colors flex flex-col justify-between gap-1.5 ${
+                  starterMode === 'starter_sample'
+                    ? 'bg-[#1F1C19] border-[#1F1C19] text-[#FFFDFA]'
+                    : 'bg-[#FFFDFA] hover:bg-[#FAF5ED] border-[#E5DDD0] text-[#1F1C19]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Database
+                    className={`w-4 h-4 shrink-0 ${
+                      starterMode === 'starter_sample' ? 'text-[#D8B986]' : 'text-[#B85A32]'
+                    }`}
+                  />
+                  {starterMode === 'starter_sample' && (
+                    <Check className="w-4 h-4 text-[#D8B986] shrink-0" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-[12.5px] font-bold leading-snug">
+                    Nạp dữ liệu khởi đầu mẫu
+                  </p>
+                  <p
+                    className={`text-[11px] mt-0.5 leading-snug ${
+                      starterMode === 'starter_sample' ? 'text-[#DED5C8]' : 'text-[#5A534B]'
+                    }`}
+                  >
+                    Có sẵn hộp thuốc 4 buổi, ảnh Locket và lịch mẫu
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingRole !== null}
+                onClick={() => setStarterMode('blank')}
+                className={`min-h-[76px] p-3.5 rounded-[18px] border text-left transition-colors flex flex-col justify-between gap-1.5 ${
+                  starterMode === 'blank'
+                    ? 'bg-[#1F1C19] border-[#1F1C19] text-[#FFFDFA]'
+                    : 'bg-[#FFFDFA] hover:bg-[#FAF5ED] border-[#E5DDD0] text-[#1F1C19]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <FilePlus2
+                    className={`w-4 h-4 shrink-0 ${
+                      starterMode === 'blank' ? 'text-[#D8B986]' : 'text-[#3D6B59]'
+                    }`}
+                  />
+                  {starterMode === 'blank' && (
+                    <Check className="w-4 h-4 text-[#D8B986] shrink-0" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-[12.5px] font-bold leading-snug">
+                    Bắt đầu trắng sạch
+                  </p>
+                  <p
+                    className={`text-[11px] mt-0.5 leading-snug ${
+                      starterMode === 'blank' ? 'text-[#DED5C8]' : 'text-[#5A534B]'
+                    }`}
+                  >
+                    Tự nhập thuốc, ảnh và lịch hẹn hoàn toàn mới
+                  </p>
+                </div>
+              </button>
+            </div>
           </StaggerItem>
 
           {isDesktopLayout ? (
             <div className="grid grid-cols-2 gap-4">
               {ONBOARDING_ROLES.map((item) => {
                 const isBusy = savingRole === item.id;
+                const isAdminLocked = item.id === 'admin' && !isVerifiedAdmin;
                 return (
                   <StaggerItem key={item.id}>
                     <motion.button
                       type="button"
                       disabled={savingRole !== null}
-                      whileHover={{ y: -2 }}
+                      whileHover={{ y: isAdminLocked ? 0 : -2 }}
                       whileTap={{ scale: 0.99 }}
                       transition={{ duration: 0.14, ease: EASE_SMOOTH }}
                       onClick={() => void handleRolePick(item.id)}
-                      className="w-full h-full min-h-[122px] text-left p-5 rounded-[22px] bg-[#FFFDFA] hover:bg-[#FAF5ED] border border-[#E5DDD0] hover:border-[#C8B89F] flex items-start gap-4 transition-colors"
+                      className={`w-full h-full min-h-[122px] text-left p-5 rounded-[22px] border flex items-start gap-4 transition-colors ${
+                        isAdminLocked
+                          ? 'bg-[#F8F4EC] border-[#E5DDD0] opacity-80 hover:bg-[#F3EDE2]'
+                          : 'bg-[#FFFDFA] hover:bg-[#FAF5ED] border-[#E5DDD0] hover:border-[#C8B89F]'
+                      }`}
                     >
                       <span className="font-editorial text-2xl font-semibold text-[#A6834B] w-9 shrink-0 tabular-nums leading-none pt-0.5">
                         {isBusy ? (
@@ -253,10 +336,16 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                           <span className="text-[16px] font-bold text-[#1F1C19] truncate">
                             {item.title}
                           </span>
-                          <ChevronRight className="w-4 h-4 text-[#9C9286] shrink-0 stroke-[1.75]" />
+                          {isAdminLocked ? (
+                            <Lock className="w-4 h-4 text-[#8B7355] shrink-0 stroke-[1.75]" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 text-[#9C9286] shrink-0 stroke-[1.75]" />
+                          )}
                         </div>
                         <p className="text-[13px] text-[#5A534B] leading-relaxed mt-1.5">
-                          {item.desc}
+                          {isAdminLocked
+                            ? 'Chỉ tài khoản Quản trị được cấp quyền trong hệ thống mới có thể truy cập vai trò này.'
+                            : item.desc}
                         </p>
                       </div>
                     </motion.button>
@@ -268,6 +357,7 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             <div className="bg-[#FFFDFA] rounded-[20px] border border-[#E5DDD0] divide-y divide-[#ECE5D8] overflow-hidden">
               {ONBOARDING_ROLES.map((item) => {
                 const isBusy = savingRole === item.id;
+                const isAdminLocked = item.id === 'admin' && !isVerifiedAdmin;
                 return (
                   <StaggerItem key={item.id}>
                     <motion.button
@@ -276,7 +366,11 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                       whileTap={{ scale: 0.99 }}
                       transition={{ duration: 0.14, ease: EASE_SMOOTH }}
                       onClick={() => void handleRolePick(item.id)}
-                      className="w-full min-h-[76px] text-left px-4 py-3.5 hover:bg-[#FAF6EE] flex items-center gap-3.5 transition-colors"
+                      className={`w-full min-h-[76px] text-left px-4 py-3.5 flex items-center gap-3.5 transition-colors ${
+                        isAdminLocked
+                          ? 'bg-[#F8F4EC] opacity-80 hover:bg-[#F3EDE2]'
+                          : 'hover:bg-[#FAF6EE]'
+                      }`}
                     >
                       <span className="font-editorial text-lg font-semibold text-[#A6834B] w-7 shrink-0 tabular-nums">
                         {isBusy ? (
@@ -290,12 +384,14 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                           <span className="text-[14px] font-semibold text-[#1F1C19] truncate">
                             {item.title}
                           </span>
-                          {item.requiresPin && (
+                          {(item.requiresPin || isAdminLocked) && (
                             <Lock className="w-3.5 h-3.5 text-[#8B7355] shrink-0 stroke-[1.75]" />
                           )}
                         </div>
                         <p className="text-[12px] text-[#5A534B] leading-relaxed mt-0.5">
-                          {item.desc}
+                          {isAdminLocked
+                            ? 'Chỉ tài khoản Quản trị được cấp quyền mới truy cập được.'
+                            : item.desc}
                         </p>
                       </div>
                       <ChevronRight className="w-4 h-4 text-[#9C9286] shrink-0 stroke-[1.75]" />
@@ -307,8 +403,8 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
           )}
 
           <StaggerItem>
-            <p className="text-[12px] text-center text-[#786F65] pt-6">
-              Dữ liệu tài khoản này hoàn toàn tách biệt với chế độ Xem thử Demo và các tài khoản khác.
+            <p className="text-[12px] text-center text-[#786F65] pt-5">
+              Bạn có thể nạp lại dữ liệu mẫu hoặc xóa về trống bất cứ lúc nào trong Tài khoản &amp; Cài đặt.
             </p>
           </StaggerItem>
         </StaggerGroup>
@@ -341,10 +437,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
 
             <StaggerItem className="space-y-2 px-0.5">
               <h1 className="font-editorial text-[30px] xl:text-[34px] font-semibold tracking-[-0.015em] text-[#2B2622] leading-[1.22]">
-                Bạn đồng hành tuổi vàng, an yên mỗi ngày.
+                Chăm sóc đời sống hằng ngày cho Ông Bà.
               </h1>
               <p className="text-[13.5px] text-[#635B52] leading-[1.65] max-w-[580px]">
-                Kết nối sinh viên xác minh danh tính đến trò chuyện, nhắc thuốc và chăm sóc tinh thần cho Ông Bà, minh bạch từng giờ tới gia đình.
+                Nhắc lịch uống thuốc, kết nối hình ảnh với con cháu và đặt lịch sinh viên đồng hành trò chuyện, đi dạo.
               </p>
             </StaggerItem>
 
@@ -355,10 +451,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                 </span>
                 <div className="min-w-0">
                   <p className="text-[12.5px] font-semibold text-[#2B2622] leading-snug">
-                    Ưu đãi đồng hành mỗi tuần · Bảo hiểm hai chiều
+                    Hộp thuốc 4 buổi &amp; nhắc lịch rõ ràng
                   </p>
                   <p className="text-[11.5px] text-[#6B6258] mt-1 leading-relaxed">
-                    An Niên tài trợ bảo hiểm chuyến đi, đối soát minh bạch qua VietQR.
+                    Cỡ chữ lớn cho Ông Bà, đồng bộ trạng thái về máy Con cháu.
                   </p>
                 </div>
               </div>
@@ -368,10 +464,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                 </span>
                 <div className="min-w-0">
                   <p className="text-[12.5px] font-semibold text-[#2B2622] leading-snug">
-                    Sinh viên xác minh 100% · GPS &amp; SOS 3 giây
+                    Bạn đồng hành xác minh hồ sơ · Check-in GPS
                   </p>
                   <p className="text-[11.5px] text-[#6B6258] mt-1 leading-relaxed">
-                    Hộp thuốc trực quan 4 buổi đồng bộ trực tiếp sang máy Con cháu.
+                    Có nút gọi khẩn cấp SOS 3 giây và đối soát minh bạch qua VietQR.
                   </p>
                 </div>
               </div>
@@ -496,10 +592,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
         {/* Refined Editorial Headline & Subhead */}
         <StaggerItem className="space-y-2 px-0.5">
           <h1 className="font-editorial text-[26px] font-semibold tracking-[-0.015em] text-[#1F1C19] leading-[1.24]">
-            Bạn đồng hành tuổi vàng, an yên mỗi ngày.
+            Chăm sóc đời sống hằng ngày cho Ông Bà.
           </h1>
           <p className="text-[13px] text-[#5A534B] leading-[1.6]">
-            Kết nối sinh viên xác minh danh tính đến trò chuyện, nhắc thuốc và chăm sóc tinh thần cho Ông Bà, minh bạch từng giờ tới gia đình.
+            Nhắc lịch uống thuốc, kết nối hình ảnh với con cháu và đặt lịch sinh viên đồng hành trò chuyện, đi dạo.
           </p>
         </StaggerItem>
 
@@ -512,10 +608,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
               </span>
               <div className="min-w-0">
                 <p className="text-[12.5px] font-semibold text-[#1F1C19]">
-                  Ưu đãi đồng hành mỗi tuần · Bảo hiểm mini hai chiều
+                  Hộp thuốc 4 buổi &amp; nhắc lịch rõ ràng
                 </p>
                 <p className="text-[11.5px] text-[#5A534B] mt-0.5 leading-relaxed">
-                  An Niên tài trợ bảo hiểm chuyến đi, đối soát không tiền mặt qua VietQR.
+                  Cỡ chữ lớn cho Ông Bà, đồng bộ trạng thái về máy Con cháu.
                 </p>
               </div>
             </div>
@@ -525,10 +621,10 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
               </span>
               <div className="min-w-0">
                 <p className="text-[12.5px] font-semibold text-[#1F1C19]">
-                  Sinh viên xác minh 100% · Check-in GPS &amp; SOS 3 giây
+                  Bạn đồng hành xác minh hồ sơ · Check-in GPS
                 </p>
                 <p className="text-[11.5px] text-[#5A534B] mt-0.5 leading-relaxed">
-                  Hộp thuốc trực quan 4 buổi đồng bộ trực tiếp sang máy Con cháu.
+                  Có nút gọi khẩn cấp SOS 3 giây và đối soát minh bạch qua VietQR.
                 </p>
               </div>
             </div>

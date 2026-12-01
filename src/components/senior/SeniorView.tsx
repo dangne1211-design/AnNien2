@@ -14,6 +14,7 @@ import {
   Heart,
   HeartPulse,
   Loader2,
+  Maximize2,
   MessageCircle,
   Mic,
   Phone,
@@ -46,6 +47,9 @@ import { getVoicePlaybackRate } from '../shared/PillVisual';
 import { getNameInitials } from '../shared/AvatarEditorPanel';
 import { SeniorDisplaySettingsSheet } from './SeniorDisplaySettingsSheet';
 import { SeniorPillboxCard } from './SeniorPillboxCard';
+import { LiveLocketOverlay } from './LiveLocketOverlay';
+import { DirectChatHub } from '../shared/DirectChatHub';
+import { blobToLiveLocketAudioDataUrl } from '../../lib/liveLocketRepo';
 
 interface ActiveCall {
   name: string;
@@ -90,6 +94,9 @@ export const SeniorView: React.FC = () => {
     shifts,
     emergency,
     completeReminder,
+    incomingLiveLocket,
+    dismissIncomingLiveLocket,
+    openLiveLocketShowcase,
     addLocketVoiceReply,
     triggerSOS,
     cancelSOS,
@@ -104,6 +111,7 @@ export const SeniorView: React.FC = () => {
     refreshAppData,
     showToast,
     userProfile,
+    unreadDirectChatCount,
   } = useAnNhien();
 
   const isDashboardLoading =
@@ -122,7 +130,7 @@ export const SeniorView: React.FC = () => {
   );
 
   const [now, setNow] = useState(() => new Date());
-  const [activeSection, setActiveSection] = useState<'today' | 'pillbox' | 'family'>('today');
+  const [activeSection, setActiveSection] = useState<'today' | 'pillbox' | 'family' | 'chat'>('today');
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [locketIndex, setLocketIndex] = useState(0);
   const [locketCollapsed, setLocketCollapsed] = useState<boolean>(() => {
@@ -335,15 +343,18 @@ export const SeniorView: React.FC = () => {
       mediaStreamRef.current = stream;
       audioChunksRef.current = [];
 
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : '';
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
 
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const recorderOptions: MediaRecorderOptions = { audioBitsPerSecond: 24000 };
+      if (mimeType) recorderOptions.mimeType = mimeType;
+
+      const recorder = new MediaRecorder(stream, recorderOptions);
 
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (ev) => {
@@ -366,7 +377,12 @@ export const SeniorView: React.FC = () => {
           return;
         }
 
-        const audioUrl = URL.createObjectURL(blob);
+        let audioUrl: string | undefined;
+        try {
+          audioUrl = await blobToLiveLocketAudioDataUrl(blob);
+        } catch {
+          audioUrl = URL.createObjectURL(blob);
+        }
         setTranscribing(true);
 
         try {
@@ -612,7 +628,7 @@ export const SeniorView: React.FC = () => {
     [medicationSlots]
   );
 
-  const switchSection = (section: 'today' | 'pillbox' | 'family') => {
+  const switchSection = (section: 'today' | 'pillbox' | 'family' | 'chat') => {
     setActiveSection(section);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -723,6 +739,13 @@ export const SeniorView: React.FC = () => {
                     sub: 'Gọi nhanh & lời nhắn thoại',
                     icon: Heart,
                     badge: connectBadgeCount,
+                  },
+                  {
+                    id: 'chat' as const,
+                    label: 'Trò chuyện',
+                    sub: 'Nhắn tin, ảnh & thoại trực tiếp',
+                    icon: MessageCircle,
+                    badge: unreadDirectChatCount,
                   },
                 ]
               ).map((tab) => {
@@ -918,11 +941,11 @@ export const SeniorView: React.FC = () => {
             </div>
           </div>
 
-          {/* 3 Large, Easy-to-Tap Section Tabs — Splits Dense Wall Into 3 Calm Screens */}
+          {/* 4 Large, Easy-to-Tap Section Tabs */}
           <nav
             role="tablist"
             aria-label="Chọn mục chính của Ông/Bà"
-            className="grid grid-cols-3 gap-3 pt-1"
+            className="grid grid-cols-4 gap-2 pt-1"
           >
             {(
               [
@@ -944,6 +967,12 @@ export const SeniorView: React.FC = () => {
                   icon: Heart,
                   badge: connectBadgeCount,
                 },
+                {
+                  id: 'chat' as const,
+                  label: 'Trò chuyện',
+                  icon: MessageCircle,
+                  badge: unreadDirectChatCount,
+                },
               ]
             ).map((tab) => {
               const Icon = tab.icon;
@@ -955,7 +984,7 @@ export const SeniorView: React.FC = () => {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => switchSection(tab.id)}
-                  className={`relative min-h-[72px] rounded-[22px] px-2 py-3 border-2 flex flex-col items-center justify-center gap-1.5 transition-all ${
+                  className={`relative min-h-[70px] rounded-[20px] px-1.5 py-2.5 border-2 flex flex-col items-center justify-center gap-1.5 transition-all ${
                     isSelected
                       ? isNightTheme
                         ? 'bg-[#3D3026] border-[#FF8A5B] text-white shadow-sm'
@@ -966,16 +995,16 @@ export const SeniorView: React.FC = () => {
                   }`}
                 >
                   <Icon
-                    className={`w-6 h-6 shrink-0 ${
+                    className={`w-5 h-5 shrink-0 ${
                       isSelected ? 'text-[#FF9E75]' : 'text-[#E26B3B]'
                     }`}
                   />
-                  <span className="text-sm font-extrabold leading-none whitespace-nowrap">
+                  <span className="text-[12.5px] font-extrabold leading-none whitespace-nowrap">
                     {tab.label}
                   </span>
 
                   {tab.badge > 0 && !isSelected && (
-                    <span className="absolute top-2 right-2 min-w-[20px] h-[20px] px-1 rounded-full bg-[#E26B3B] text-white text-[11px] font-extrabold flex items-center justify-center leading-none tabular-nums">
+                    <span className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E26B3B] text-white text-[10px] font-extrabold flex items-center justify-center leading-none tabular-nums">
                       {tab.badge}
                     </span>
                   )}
@@ -1523,15 +1552,26 @@ export const SeniorView: React.FC = () => {
                         <span />
                       )}
 
-                      <button
-                        type="button"
-                        onClick={toggleLocketCollapsed}
-                        className="min-h-[40px] px-3 rounded-xl bg-black/55 hover:bg-black/75 backdrop-blur-xs text-white text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-                        aria-expanded={true}
-                      >
-                        <span>Thu gọn</span>
-                        <ChevronUp className="w-4 h-4 shrink-0" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openLiveLocketShowcase(currentPost)}
+                          className="min-h-[40px] px-3 rounded-xl bg-[#E26B3B] hover:bg-[#C85A2E] text-white text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors shadow-sm"
+                          aria-label="Mở ảnh Locket toàn màn hình"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Xem lớn</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleLocketCollapsed}
+                          className="min-h-[40px] px-3 rounded-xl bg-black/55 hover:bg-black/75 backdrop-blur-xs text-white text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                          aria-expanded={true}
+                        >
+                          <span>Thu gọn</span>
+                          <ChevronUp className="w-4 h-4 shrink-0" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-4 pt-8 pb-3 flex items-end justify-between">
@@ -1890,6 +1930,10 @@ export const SeniorView: React.FC = () => {
               </button>
             </section>
           </>
+        )}
+
+        {activeSection === 'chat' && (
+          <DirectChatHub currentRole="senior" isNightTheme={isNightTheme} />
         )}
         </SkeletonContentSwap>
         </div>
@@ -2270,6 +2314,15 @@ export const SeniorView: React.FC = () => {
         onClose={() => setDisplaySettingsOpen(false)}
         settings={seniorSettings}
         onUpdate={updateSeniorSettings}
+      />
+
+      {/* Real-Time Full-Screen Live Locket Showcase Overlay (Auto-pops on ANY tab with gentle chime) */}
+      <LiveLocketOverlay
+        post={incomingLiveLocket}
+        seniorName={activeSeniorName}
+        voicePlaybackRate={getVoicePlaybackRate(seniorSettings.voiceSpeed)}
+        onClose={dismissIncomingLiveLocket}
+        onSendVoiceReply={addLocketVoiceReply}
       />
     </div>
   );

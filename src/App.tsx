@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AnNhienProvider, useAnNhien } from './context/AnNhienContext';
+import { formatFriendlyFirestoreError } from './lib/firebase';
+import type { StarterDataMode } from './lib/firestoreRepo';
 import { UserRole } from './types/annhien';
 import { PhoneFrame } from './components/PhoneFrame';
 import { WelcomeAuthScreen } from './components/auth/WelcomeAuthScreen';
@@ -45,6 +47,7 @@ const ActiveRoleViewport: React.FC = () => {
     enterDemoMode,
     accountRole,
     cloudStateLoaded,
+    firestoreError,
     selectAccountRole,
     setAdminPinOpen,
     activeRole,
@@ -194,6 +197,53 @@ const ActiveRoleViewport: React.FC = () => {
 
   // Real User Mode routing (4-role demo bar is hidden; direct routing into user's saved role)
   if (appMode === 'real') {
+    if (firestoreError) {
+      const friendly = formatFriendlyFirestoreError(firestoreError);
+      return (
+        <PhoneFrame showRoleOverlayTools={false}>
+          <div className="h-full w-full bg-[#F6F2EA] text-[#1F1C19] flex items-center justify-center p-6 overflow-y-auto">
+            <div className="max-w-sm w-full rounded-[22px] bg-[#FFFDFA] border border-[#E5DDD0] p-6 text-center space-y-4">
+              <p className="text-[11px] font-semibold tracking-[0.06em] uppercase text-[#B85A32]">
+                Thông báo đồng bộ Cloud Firestore
+              </p>
+              <h1 className="font-editorial text-xl font-semibold text-[#1F1C19] leading-snug">
+                {friendly.title}
+              </h1>
+              <p className="text-[13px] text-[#5A534B] leading-relaxed">
+                {friendly.message}
+              </p>
+              <div className="space-y-2 pt-1">
+                {friendly.upgradeUrl && (
+                  <a
+                    href={friendly.upgradeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[44px] rounded-xl bg-[#B85A32] hover:bg-[#9D4A27] text-[#FFFDFA] text-xs font-bold flex items-center justify-center transition-colors"
+                  >
+                    Mở Firebase Console để kiểm tra gói
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="w-full min-h-[44px] rounded-xl bg-[#1F1C19] hover:bg-[#332E29] text-[#FFFDFA] text-xs font-bold transition-colors"
+                >
+                  Thử kết nối lại
+                </button>
+                <button
+                  type="button"
+                  onClick={enterDemoMode}
+                  className="w-full min-h-[44px] rounded-xl bg-[#EFE9DF] hover:bg-[#E5DDD0] text-[#1F1C19] text-xs font-bold transition-colors"
+                >
+                  Xem thử chế độ Demo ngoại tuyến
+                </button>
+              </div>
+            </div>
+          </div>
+        </PhoneFrame>
+      );
+    }
+
     if (isLoadingProfile) {
       return (
         <PhoneFrame showRoleOverlayTools={false} transitionOverlay={overlayNode}>
@@ -208,8 +258,8 @@ const ActiveRoleViewport: React.FC = () => {
           <WelcomeAuthScreen
             mode="login"
             onEnterDemo={enterDemoMode}
-            onSelectRole={async (role) => {
-              await selectAccountRole(role);
+            onSelectRole={async (role, starterMode?: StarterDataMode) => {
+              await selectAccountRole(role, starterMode);
             }}
             onOpenAdminPin={() => setAdminPinOpen(true)}
           />
@@ -223,8 +273,8 @@ const ActiveRoleViewport: React.FC = () => {
           <WelcomeAuthScreen
             mode="onboarding"
             onEnterDemo={enterDemoMode}
-            onSelectRole={async (role) => {
-              await selectAccountRole(role);
+            onSelectRole={async (role, starterMode?: StarterDataMode) => {
+              await selectAccountRole(role, starterMode);
             }}
             onOpenAdminPin={() => setAdminPinOpen(true)}
           />
@@ -255,15 +305,15 @@ const ActiveRoleViewport: React.FC = () => {
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
-  { hasError: boolean }
+  { hasError: boolean; error: unknown }
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, error: null };
   }
 
-  static getDerivedStateFromError(): { hasError: boolean } {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): { hasError: boolean; error: unknown } {
+    return { hasError: true, error };
   }
 
   componentDidCatch(error: unknown) {
@@ -272,16 +322,34 @@ class AppErrorBoundary extends React.Component<
 
   render() {
     if (this.state.hasError) {
+      const friendly = this.state.error
+        ? formatFriendlyFirestoreError(this.state.error)
+        : null;
+      const isGenericUnknown =
+        !friendly || friendly.title === 'Không thể đồng bộ dữ liệu';
+
       return (
         <div className="min-h-[100dvh] w-full bg-[#F6F2EA] text-[#1F1C19] flex items-center justify-center p-6">
           <div className="max-w-sm w-full rounded-2xl bg-[#FFFDFA] border border-[#E5DDD0] p-6 text-center space-y-4">
-            <h1 className="font-serif-editorial text-xl font-bold text-[#1F1C19]">
-              An Niên đang tải lại dữ liệu
+            <h1 className="font-editorial text-xl font-bold text-[#1F1C19]">
+              {isGenericUnknown ? 'An Niên đang tải lại dữ liệu' : friendly.title}
             </h1>
             <p className="text-xs text-[#5A534B] leading-relaxed">
-              Trình duyệt gặp sự cố tạm thời khi hiển thị giao diện. Bạn hãy tải lại trang để tiếp tục sử dụng bình thường.
+              {isGenericUnknown
+                ? 'Trình duyệt gặp sự cố tạm thời khi hiển thị giao diện. Bạn hãy tải lại trang để tiếp tục sử dụng bình thường.'
+                : friendly.message}
             </p>
             <div className="space-y-2">
+              {friendly?.upgradeUrl && (
+                <a
+                  href={friendly.upgradeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[44px] rounded-xl bg-[#B85A32] hover:bg-[#9D4A27] text-[#FFFDFA] text-xs font-bold flex items-center justify-center transition-colors"
+                >
+                  Mở Firebase Console để nâng cấp gói
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => window.location.reload()}
@@ -293,7 +361,7 @@ class AppErrorBoundary extends React.Component<
                 type="button"
                 onClick={() => {
                   try {
-                    window.localStorage.removeItem('annhien_state_v1');
+                    window.localStorage.removeItem('annhien_app_state_v9');
                   } catch {
                     // ignore
                   }
@@ -301,7 +369,7 @@ class AppErrorBoundary extends React.Component<
                 }}
                 className="w-full min-h-[42px] rounded-xl bg-[#EFE9DF] hover:bg-[#E5DDD0] text-[#5A534B] text-xs font-bold transition-colors"
               >
-                Xóa bộ nhớ tạm &amp; Tải lại
+                Xóa bộ nhớ tạm Demo &amp; Tải lại
               </button>
             </div>
           </div>

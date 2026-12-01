@@ -1,0 +1,729 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII, role, senior display settings, peer privacy, sleep tracker, and weekly quotas.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 450000 },
+        "accountRole": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "phoneNumber": { "type": "string", "maxLength": 20 },
+        "inviteCode": { "type": "string", "maxLength": 24, "pattern": "^(|[A-Z0-9\\-]{4,24})$" },
+        "connectionPrivacyMode": { "type": "string", "enum": ["balanced_greeting", "invite_qr_only", "family_verified_only"] },
+        "seniorSettings": { "type": "object", "description": "SeniorDisplaySettings (fontScale, themeMode, voiceSpeed)" },
+        "peerPrivacy": { "type": "object", "description": "PeerPrivacyProfile (hideFromStrangerSearch, verificationStatus, peerArea, peerHobbies, qrPairCode)" },
+        "sleepTracker": { "type": "object", "description": "SleepTrackerState (isSleeping, sleepStartedAt, goalHours, history <= 14)" },
+        "weeklyFreeHoursUsed": { "type": "number" },
+        "weeklyCommunityHours": { "type": "number" },
+        "volunteerHours": { "type": "number" },
+        "preferredCompanionId": { "type": "string", "maxLength": 64 },
+        "weeklySummary": { "type": "object" },
+        "starterMode": { "type": "string", "enum": ["blank", "starter_sample"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "email", "displayName", "photoUrl", "accountRole", "phoneNumber",
+        "inviteCode", "connectionPrivacyMode", "seniorSettings", "peerPrivacy",
+        "sleepTracker", "weeklyFreeHoursUsed", "weeklyCommunityHours",
+        "volunteerHours", "preferredCompanionId", "starterMode", "createdAt", "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "PII-free public display profile for invite lookup without exposing email or phone.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 450000 },
+        "role": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "inviteCode": { "type": "string", "maxLength": 24, "pattern": "^(|[A-Z0-9\\-]{4,24})$" },
+        "peerArea": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoUrl", "role", "inviteCode", "peerArea", "createdAt", "updatedAt"]
+    },
+    "InviteCodeMapping": {
+      "title": "InviteCodeMapping",
+      "description": "Direct-lookup mapping from invite code to PII-free public profile summary.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 450000 },
+        "role": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerId", "displayName", "photoUrl", "role", "createdAt", "updatedAt"]
+    },
+    "MedicationSlotDoc": {
+      "title": "MedicationSlotDoc",
+      "description": "One of the 4 daily pillbox sessions (morning, noon, afternoon, evening).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["morning", "noon", "afternoon", "evening"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "time": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "taken": { "type": "boolean" },
+        "takenAt": { "type": "string", "maxLength": 32 },
+        "pills": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "label", "time", "taken", "takenAt", "pills", "createdAt", "updatedAt"]
+    },
+    "ReminderDoc": {
+      "title": "ReminderDoc",
+      "description": "Daily care reminder (medicine, activity, meal).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "time": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["medicine", "activity", "meal"] },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "maxLength": 32 },
+        "note": { "type": "string", "maxLength": 300 },
+        "addedBy": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "time", "title", "category", "completed", "completedAt", "note", "addedBy", "createdAt", "updatedAt"]
+    },
+    "LocketPostDoc": {
+      "title": "LocketPostDoc",
+      "description": "Family Locket photo/voice update and two-way voice replies.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "imageUrl": { "type": "string", "maxLength": 450000 },
+        "caption": { "type": "string", "maxLength": 300 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderRelation": { "type": "string", "maxLength": 40 },
+        "senderAvatar": { "type": "string", "maxLength": 450000 },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "voiceAudioUrl": { "type": "string", "maxLength": 450000 },
+        "voiceDurationSec": { "type": "number" },
+        "replies": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "imageUrl", "caption", "senderName", "senderRelation",
+        "senderAvatar", "createdAtLabel", "voiceAudioUrl", "voiceDurationSec",
+        "replies", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Saved conversation turn with An Nien Q&A assistant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sender": { "type": "string", "enum": ["user", "model"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "groundingLinks": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "sender", "content", "groundingLinks", "createdAt", "updatedAt"]
+    },
+    "PeerFriendDoc": {
+      "title": "PeerFriendDoc",
+      "description": "Verified same-age peer connection for senior users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "peerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "age": { "type": "number" },
+        "area": { "type": "string", "maxLength": 80 },
+        "hobbies": { "type": "array" },
+        "connectionSource": { "type": "string", "enum": ["qr_in_person", "family_suggested"] },
+        "suggestedByName": { "type": "string", "maxLength": 60 },
+        "familyReviewStatus": { "type": "string", "enum": ["unreviewed", "family_verified", "blocked"] },
+        "verificationStatus": { "type": "string", "enum": ["verified", "pending", "blocked"] },
+        "lastGreetingText": { "type": "string", "maxLength": 300 },
+        "lastGreetingAt": { "type": "string", "maxLength": 40 },
+        "connectedAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "peerId", "name", "age", "area", "hobbies",
+        "connectionSource", "suggestedByName", "familyReviewStatus",
+        "verificationStatus", "lastGreetingText", "lastGreetingAt",
+        "connectedAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "PeerMessageDoc": {
+      "title": "PeerMessageDoc",
+      "description": "Greeting message between senior and a verified peer friend.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "peerFriendId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderType": { "type": "string", "enum": ["senior", "peer"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "textContent": { "type": "string", "maxLength": 500 },
+        "isVoice": { "type": "boolean" },
+        "voiceDurationSec": { "type": "number" },
+        "audioUrl": { "type": "string", "maxLength": 450000 },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "peerFriendId", "senderType", "senderName",
+        "textContent", "isVoice", "voiceDurationSec", "audioUrl",
+        "createdAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "PeerSuggestionDoc": {
+      "title": "PeerSuggestionDoc",
+      "description": "Family-curated peer suggestion sent to senior.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "peerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "age": { "type": "number" },
+        "area": { "type": "string", "maxLength": 80 },
+        "hobbies": { "type": "array" },
+        "suggestedByName": { "type": "string", "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "dismissed"] },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "peerId", "name", "age", "area", "hobbies",
+        "suggestedByName", "note", "status", "createdAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "SafetyReportDoc": {
+      "title": "SafetyReportDoc",
+      "description": "Safety report raised by senior or family and resolved by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetPeerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetArea": { "type": "string", "maxLength": 80 },
+        "reportedByRole": { "type": "string", "enum": ["senior", "family"] },
+        "reportedByName": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "blocked", "dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "resolvedAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "targetPeerId", "targetName", "targetArea",
+        "reportedByRole", "reportedByName", "reason", "details", "status",
+        "adminNote", "createdAtLabel", "resolvedAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "CompanionShiftDoc": {
+      "title": "CompanionShiftDoc",
+      "description": "Scheduled companion shift with GPS check-in, transparent pricing, and terminal state lock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "elderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "elderAge": { "type": "number" },
+        "district": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "dateLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "timeRange": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "compensation": { "type": "number" },
+        "activities": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "companionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["available", "upcoming", "checked_in", "completed"] },
+        "shiftType": { "type": "string", "enum": ["community", "paid"] },
+        "isFreeWeeklyQuota": { "type": "boolean" },
+        "checkedInAt": { "type": "string", "maxLength": 40 },
+        "checkedOutAt": { "type": "string", "maxLength": 40 },
+        "checkinLat": { "type": "number" },
+        "checkinLng": { "type": "number" },
+        "checkinAccuracyM": { "type": "number" },
+        "checkinDistanceM": { "type": "number" },
+        "durationHours": { "type": "number" },
+        "packageName": { "type": "string", "maxLength": 120 },
+        "insuranceFee": { "type": "number" },
+        "familyTotalPaid": { "type": "number" },
+        "platformCommission": { "type": "number" },
+        "familyPolicyAccepted": { "type": "boolean" },
+        "volunteerPolicyAccepted": { "type": "boolean" },
+        "paymentStatus": { "type": "string", "enum": ["pending_verification", "verified"] },
+        "paymentCode": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "elderName", "elderAge", "district", "address",
+        "dateLabel", "timeRange", "compensation", "activities", "notes",
+        "companionId", "status", "shiftType", "isFreeWeeklyQuota",
+        "checkedInAt", "checkedOutAt", "durationHours", "packageName",
+        "insuranceFee", "familyTotalPaid", "platformCommission",
+        "familyPolicyAccepted", "volunteerPolicyAccepted", "paymentStatus",
+        "paymentCode", "createdAt", "updatedAt"
+      ]
+    },
+    "ShiftReportDoc": {
+      "title": "ShiftReportDoc",
+      "description": "Post-shift care report linked to a valid shift document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companionId": { "type": "string", "maxLength": 64 },
+        "companionName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "companionAvatar": { "type": "string", "maxLength": 450000 },
+        "elderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mood": { "type": "string", "enum": ["happy", "calm", "tired"] },
+        "completedActivities": { "type": "array" },
+        "note": { "type": "string", "maxLength": 1000 },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "durationHours": { "type": "number" },
+        "familyRating": { "type": "number" },
+        "originalFamilyRating": { "type": "number" },
+        "familyThankYou": { "type": "string", "maxLength": 500 },
+        "familyRatingReason": { "type": "string", "maxLength": 300 },
+        "ratingShieldStatus": { "type": "string", "enum": ["normal", "under_review", "restored", "adjusted", "upheld"] },
+        "preferredRebook": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "shiftId", "companionId", "companionName", "companionAvatar",
+        "elderName", "mood", "completedActivities", "note", "submittedAt",
+        "durationHours", "familyRating", "originalFamilyRating", "familyThankYou",
+        "familyRatingReason", "ratingShieldStatus", "preferredRebook",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "RatingDisputeDoc": {
+      "title": "RatingDisputeDoc",
+      "description": "Fair rating shield dispute with two-way family/CTV recheck and admin resolution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "companionId": { "type": "string", "maxLength": 64 },
+        "companionName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "elderName": { "type": "string", "maxLength": 80 },
+        "originalRating": { "type": "number" },
+        "familyReason": { "type": "string", "maxLength": 300 },
+        "familyComment": { "type": "string", "maxLength": 500 },
+        "ctvExplanation": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "evidence": { "type": "object" },
+        "status": { "type": "string", "enum": ["submitted", "rechecking", "restored", "adjusted", "upheld"] },
+        "familyRecheckStatus": { "type": "string", "enum": ["not_requested", "pending", "adjusted_mistake", "confirmed_original"] },
+        "familyRecheckNote": { "type": "string", "maxLength": 500 },
+        "familyProposedRating": { "type": "number" },
+        "ctvRecheckStatus": { "type": "string", "enum": ["not_requested", "pending", "confirmed"] },
+        "ctvRecheckNote": { "type": "string", "maxLength": 500 },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "finalRating": { "type": "number" },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "resolvedAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "reportId", "shiftId", "companionId", "companionName",
+        "elderName", "originalRating", "familyReason", "familyComment",
+        "ctvExplanation", "evidence", "status", "familyRecheckStatus",
+        "familyRecheckNote", "familyProposedRating", "ctvRecheckStatus",
+        "ctvRecheckNote", "adminNote", "finalRating", "createdAtLabel",
+        "resolvedAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "PaymentTransactionDoc": {
+      "title": "PaymentTransactionDoc",
+      "description": "VietQR payment transaction linked to a shift with terminal verified lock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "elderName": { "type": "string", "maxLength": 80 },
+        "companionId": { "type": "string", "maxLength": 64 },
+        "companionName": { "type": "string", "maxLength": 80 },
+        "packageName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "paymentMode": { "type": "string", "enum": ["single_session", "monthly_package", "free_weekly_quota"] },
+        "sessionsCount": { "type": "number" },
+        "durationHours": { "type": "number" },
+        "serviceAmount": { "type": "number" },
+        "insuranceAmount": { "type": "number" },
+        "platformCommission": { "type": "number" },
+        "companionPayout": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "method": { "type": "string", "enum": ["vietqr", "free_weekly_quota"] },
+        "platformSponsoredInsurance": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending_verification", "verified"] },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "verifiedAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "shiftId", "paymentCode", "elderName", "companionId",
+        "companionName", "packageName", "paymentMode", "sessionsCount",
+        "durationHours", "serviceAmount", "insuranceAmount", "platformCommission",
+        "companionPayout", "totalAmount", "method", "platformSponsoredInsurance",
+        "status", "createdAtLabel", "verifiedAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "PayoutRequestDoc": {
+      "title": "PayoutRequestDoc",
+      "description": "Volunteer withdrawal request with admin-only paid/rejected transition and terminal lock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companionId": { "type": "string", "maxLength": 64 },
+        "companionName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "referenceCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "bankName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "accountHolder": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "paid", "rejected"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "processedAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "companionId", "companionName", "referenceCode",
+        "bankName", "accountNumber", "accountHolder", "amount", "status",
+        "note", "createdAtLabel", "processedAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "FriendConnectionDoc": {
+      "title": "FriendConnectionDoc",
+      "description": "Two-way family/friend connection request between two authenticated users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "requesterAvatar": { "type": "string", "maxLength": 450000 },
+        "requesterRole": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "recipientAvatar": { "type": "string", "maxLength": 450000 },
+        "recipientRole": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "relationLabel": { "type": "string", "maxLength": 40 },
+        "introGreeting": { "type": "string", "maxLength": 240 },
+        "connectionChannel": { "type": "string", "enum": ["invite_code", "qr_scan", "phone_greeting"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "cancelled"] },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "requesterUid", "recipientUid", "requesterName", "requesterAvatar",
+        "requesterRole", "recipientName", "recipientAvatar", "recipientRole",
+        "relationLabel", "introGreeting", "connectionChannel", "status",
+        "createdAtLabel", "createdAt", "updatedAt"
+      ]
+    },
+    "EmergencyStateDoc": {
+      "title": "EmergencyStateDoc",
+      "description": "Real-time SOS emergency alert state for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "triggeredBy": { "type": "string", "enum": ["", "senior", "volunteer"] },
+        "discreet": { "type": "boolean" },
+        "triggeredAtLabel": { "type": "string", "maxLength": 40 },
+        "locationText": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "active", "triggeredBy", "discreet", "triggeredAtLabel",
+        "locationText", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin allowlist documents.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "ContactLookupDoc": {
+      "title": "ContactLookupDoc",
+      "description": "PII-free SHA-256 hash lookup entry mapping email/phone hash to public display profile for Google Contacts matching.",
+      "type": "object",
+      "properties": {
+        "hash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 450000 },
+        "role": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hash", "ownerId", "displayName", "photoUrl", "role", "createdAt", "updatedAt"]
+    },
+    "DirectConversationDoc": {
+      "title": "DirectConversationDoc",
+      "description": "Real-time conversation room between two distinct accounts or two devices sharing one Google account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["shared_account", "two_accounts"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "participantAUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantAName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "participantAAvatar": { "type": "string", "maxLength": 450000 },
+        "participantARole": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "participantBUid": { "type": "string", "maxLength": 128 },
+        "participantBName": { "type": "string", "maxLength": 60 },
+        "participantBAvatar": { "type": "string", "maxLength": 450000 },
+        "participantBRole": { "type": "string", "enum": ["", "senior", "family", "volunteer", "admin"] },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastMessageType": { "type": "string", "enum": ["", "text", "voice", "image"] },
+        "lastMessageSenderUid": { "type": "string", "maxLength": 128 },
+        "lastMessageSenderPersona": { "type": "string", "enum": ["", "senior", "family", "volunteer", "admin"] },
+        "lastMessageSenderName": { "type": "string", "maxLength": 60 },
+        "lastMessageAtLabel": { "type": "string", "maxLength": 40 },
+        "lastMessageAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "kind", "ownerId", "participantUids", "title",
+        "participantAUid", "participantAName", "participantAAvatar", "participantARole",
+        "participantBUid", "participantBName", "participantBAvatar", "participantBRole",
+        "lastMessageText", "lastMessageType", "lastMessageSenderUid", "lastMessageSenderPersona",
+        "lastMessageSenderName", "lastMessageAtLabel", "lastMessageAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "DirectMessageDoc": {
+      "title": "DirectMessageDoc",
+      "description": "Immutable real-time chat message (text, voice recording, or compressed image) inside a direct conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderPersona": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderAvatar": { "type": "string", "maxLength": 450000 },
+        "senderDeviceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "messageType": { "type": "string", "enum": ["text", "voice", "image"] },
+        "textContent": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 450000 },
+        "audioUrl": { "type": "string", "maxLength": 450000 },
+        "voiceDurationSec": { "type": "number" },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "conversationId", "participantUids", "senderUid", "senderPersona",
+        "senderName", "senderAvatar", "senderDeviceId", "messageType", "textContent",
+        "imageUrl", "audioUrl", "voiceDurationSec", "createdAtLabel", "createdAtMs", "createdAt"
+      ]
+    },
+    "DirectPresenceDoc": {
+      "title": "DirectPresenceDoc",
+      "description": "Live online presence and read-receipt cursor per participant or shared-account device persona.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "persona": { "type": "string", "enum": ["senior", "family", "volunteer", "admin"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "online": { "type": "boolean" },
+        "lastSeenMs": { "type": "number" },
+        "lastReadMessageId": { "type": "string", "maxLength": 128 },
+        "lastReadAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "conversationId", "participantUids", "uid", "persona", "displayName",
+        "deviceId", "online", "lastSeenMs", "lastReadMessageId", "lastReadAtMs",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "LiveLocketPostDoc": {
+      "title": "LiveLocketPostDoc",
+      "description": "High-speed real-time Family Locket post supporting both 1 shared Google account (2 devices) and 2 separate Google accounts with instant read receipt and voice replies.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deliveryMode": { "type": "string", "enum": ["shared_account", "two_accounts"] },
+        "participantUids": { "type": "array" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderDeviceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderRelation": { "type": "string", "maxLength": 40 },
+        "senderAvatar": { "type": "string", "maxLength": 450000 },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "maxLength": 60 },
+        "imageUrl": { "type": "string", "maxLength": 450000 },
+        "caption": { "type": "string", "maxLength": 300 },
+        "voiceAudioUrl": { "type": "string", "maxLength": 450000 },
+        "voiceDurationSec": { "type": "number" },
+        "replies": { "type": "array" },
+        "seenByRecipientAtMs": { "type": "number" },
+        "seenByRecipientLabel": { "type": "string", "maxLength": 40 },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "deliveryMode", "participantUids", "senderUid", "senderDeviceId",
+        "senderName", "senderRelation", "senderAvatar", "recipientUid", "recipientName",
+        "imageUrl", "caption", "voiceAudioUrl", "voiceDurationSec", "replies",
+        "seenByRecipientAtMs", "seenByRecipientLabel", "createdAtLabel", "createdAtMs",
+        "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, PII, role, display settings, peer privacy, sleep tracker, and weekly quotas."
+    },
+    "/users/{userId}/medications/{sessionId}": {
+      "schema": { "$ref": "#/entities/MedicationSlotDoc" },
+      "description": "Four daily pillbox sessions (morning, noon, afternoon, evening)."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/ReminderDoc" },
+      "description": "Daily reminders for medicine, activity, and meals."
+    },
+    "/users/{userId}/locketPosts/{postId}": {
+      "schema": { "$ref": "#/entities/LocketPostDoc" },
+      "description": "Family Locket photos, voice messages, and voice replies."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "User Q&A assistant message history."
+    },
+    "/users/{userId}/peerFriends/{peerId}": {
+      "schema": { "$ref": "#/entities/PeerFriendDoc" },
+      "description": "Verified same-age peer connections for senior users."
+    },
+    "/users/{userId}/peerMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/PeerMessageDoc" },
+      "description": "Greeting messages exchanged with verified peer friends."
+    },
+    "/users/{userId}/peerSuggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/PeerSuggestionDoc" },
+      "description": "Family-recommended peer suggestions for senior users."
+    },
+    "/users/{userId}/safetyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReportDoc" },
+      "description": "Safety reports submitted by senior or family and resolved by admin."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "PII-free public display profile for invite code connections."
+    },
+    "/inviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCodeMapping" },
+      "description": "Direct-key lookup from invite code to PII-free profile summary."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/CompanionShiftDoc" },
+      "description": "Companion shifts with GPS check-in and transparent pricing."
+    },
+    "/shiftReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ShiftReportDoc" },
+      "description": "Post-shift care reports and family ratings."
+    },
+    "/ratingDisputes/{disputeId}": {
+      "schema": { "$ref": "#/entities/RatingDisputeDoc" },
+      "description": "Rating shield disputes with two-way recheck and admin resolution."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentTransactionDoc" },
+      "description": "VietQR payment records for companion shifts."
+    },
+    "/payouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/PayoutRequestDoc" },
+      "description": "Volunteer payout withdrawal requests."
+    },
+    "/friendConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/FriendConnectionDoc" },
+      "description": "Two-way family/friend connection requests and accepted links."
+    },
+    "/emergencies/{userId}": {
+      "schema": { "$ref": "#/entities/EmergencyStateDoc" },
+      "description": "Real-time SOS alert state per user."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin allowlist documents."
+    },
+    "/contactLookup/{lookupHash}": {
+      "schema": { "$ref": "#/entities/ContactLookupDoc" },
+      "description": "Direct-key SHA-256 email/phone lookup for PII-safe Google Contacts matching."
+    },
+    "/directConversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/DirectConversationDoc" },
+      "description": "Real-time direct conversations (2 accounts or shared 1 account)."
+    },
+    "/directConversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessageDoc" },
+      "description": "Immutable real-time chat messages (text, voice, image) inside a conversation."
+    },
+    "/directConversations/{conversationId}/presence/{presenceKey}": {
+      "schema": { "$ref": "#/entities/DirectPresenceDoc" },
+      "description": "Live online presence and read-receipt cursors for conversation participants and shared-account device personas."
+    },
+    "/liveLocketPosts/{postId}": {
+      "schema": { "$ref": "#/entities/LiveLocketPostDoc" },
+      "description": "Real-time high-speed Family Locket posts synced across 1 shared account or 2 Google accounts with seen timestamps and quick voice replies."
+    }
+  }
+}

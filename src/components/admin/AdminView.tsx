@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  MessageCircle,
   ReceiptText,
   RefreshCw,
   Scale,
@@ -34,9 +35,10 @@ import { BusinessFinanceTab } from '../family/BusinessFinanceTab';
 import { AdminPeerSafetySection } from './AdminPeerSafetySection';
 import { AdminRatingDisputesSection } from './AdminRatingDisputesSection';
 import { AdminReconciliationTab } from './AdminReconciliationTab';
+import { DirectChatHub } from '../shared/DirectChatHub';
 
-type AdminTab = 'finance' | 'reconciliation' | 'operations';
-const ADMIN_TAB_ORDER: readonly AdminTab[] = ['finance', 'reconciliation', 'operations'];
+type AdminTab = 'finance' | 'reconciliation' | 'operations' | 'chat';
+const ADMIN_TAB_ORDER: readonly AdminTab[] = ['finance', 'reconciliation', 'operations', 'chat'];
 
 export const AdminView: React.FC = () => {
   const {
@@ -56,6 +58,7 @@ export const AdminView: React.FC = () => {
     isSyncingData,
     refreshAppData,
     userProfile,
+    unreadDirectChatCount,
   } = useAnNhien();
   const [tab, setTab] = useState<AdminTab>('finance');
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -182,7 +185,9 @@ export const AdminView: React.FC = () => {
                   ? 'Tài chính & Kinh doanh'
                   : tab === 'reconciliation'
                     ? 'Đối soát QR & CTV'
-                    : 'Vận hành, BH & SOS'}
+                    : tab === 'chat'
+                      ? 'Trò chuyện thời gian thực'
+                      : 'Vận hành, BH & SOS'}
               </h1>
             </div>
 
@@ -260,6 +265,31 @@ export const AdminView: React.FC = () => {
                   </span>
                 ) : null}
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('chat');
+                  scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between gap-2 text-sm font-bold transition-colors ${
+                  tab === 'chat'
+                    ? 'bg-[#1F1C19] text-[#FFFDFA]'
+                    : 'text-[#5A534B] hover:text-[#1F1C19] hover:bg-[#F5EFE6]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <MessageCircle
+                    className={`w-4 h-4 ${tab === 'chat' ? 'text-[#F5C689]' : 'text-[#8B7355]'}`}
+                  />
+                  <span>Trò chuyện</span>
+                </span>
+                {unreadDirectChatCount > 0 && (
+                  <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#B85A32] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadDirectChatCount}
+                  </span>
+                )}
+              </button>
             </nav>
           </div>
 
@@ -313,7 +343,9 @@ export const AdminView: React.FC = () => {
                 ? 'Tài chính & Kinh doanh'
                 : tab === 'reconciliation'
                   ? 'Đối soát QR & Duyệt chi CTV'
-                  : 'Vận hành, Bảo hiểm & SOS'}
+                  : tab === 'chat'
+                    ? 'Trò chuyện thời gian thực'
+                    : 'Vận hành, Bảo hiểm & SOS'}
             </h1>
           </div>
         </div>
@@ -780,16 +812,18 @@ export const AdminView: React.FC = () => {
             </section>
           </>
         )}
+
+        {tab === 'chat' && <DirectChatHub currentRole="admin" />}
         </AnimatedTabPanel>
         </SkeletonContentSwap>
         </div>
       </div>
 
-      {/* Admin Bottom Tab Bar (3 focused tabs — Mobile / Phone frame only) */}
+      {/* Admin Bottom Tab Bar (4 focused tabs — Mobile / Phone frame only) */}
       {!isDesktopLayout && (
       <nav
         aria-label="Điều hướng Quản trị Admin"
-        className="absolute inset-x-0 bottom-0 bg-[#FFFDFA]/95 backdrop-blur-md border-t border-[#E5DDD0] grid grid-cols-3 h-16 px-2"
+        className="absolute inset-x-0 bottom-0 bg-[#FFFDFA]/95 backdrop-blur-md border-t border-[#E5DDD0] grid grid-cols-4 h-16 px-1"
       >
         <button
           type="button"
@@ -872,6 +906,34 @@ export const AdminView: React.FC = () => {
             ) : null}
           </div>
           <span className="text-[11px] font-bold whitespace-nowrap">Vận hành</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab('chat');
+            scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+          }}
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors ${
+            tab === 'chat' ? 'text-[#B85A32]' : 'text-[#7D756B] hover:text-[#1F1C19]'
+          }`}
+        >
+          {tab === 'chat' && (
+            <motion.span
+              layoutId="admin-tab-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 w-8 h-0.5 rounded-full bg-[#B85A32]"
+            />
+          )}
+          <div className="relative">
+            <MessageCircle className="w-5 h-5 stroke-[1.75]" />
+            {unreadDirectChatCount > 0 && (
+              <span className="absolute -top-1 -right-2.5 min-w-[16px] px-1 rounded bg-[#B85A32] text-white text-[9px] font-bold leading-tight text-center tabular-nums">
+                {unreadDirectChatCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] font-bold whitespace-nowrap">Trò chuyện</span>
         </button>
       </nav>
       )}

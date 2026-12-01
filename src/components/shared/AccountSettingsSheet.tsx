@@ -4,8 +4,10 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Database,
   FileText,
   GraduationCap,
+  Loader2,
   Lock,
   LogOut,
   Monitor,
@@ -60,7 +62,9 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
     setViewLayout,
     activeRole,
     accountRole,
+    isVerifiedAdmin,
     selectAccountRole,
+    seedRealAccountWithSampleData,
     setWordExportOpen,
     setConnectionsSheetOpen,
     myPhoneNumber,
@@ -74,6 +78,7 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
   const [showAvatarEditor, setShowAvatarEditor] = useState(false);
   const [showRoleChanger, setShowRoleChanger] = useState(false);
   const [switchingRole, setSwitchingRole] = useState<UserRole | null>(null);
+  const [seedingSample, setSeedingSample] = useState(false);
 
   const effectiveRole: UserRole =
     appMode === 'real' ? (accountRole ?? activeRole) : activeRole;
@@ -161,7 +166,7 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
               <div className="space-y-1">
                 <h3 className="font-extrabold text-sm">1. Dữ liệu tài khoản & Đăng nhập</h3>
                 <p className="text-[#5C5852]">
-                  An Niên sử dụng xác thực Google (Firebase Authentication) để nhận diện tài khoản (tên hiển thị, email, ảnh đại diện). Mọi dữ liệu sức khỏe, Locket, lịch hẹn và giao dịch được lưu tách biệt theo từng tài khoản trên máy chủ Cloud SQL PostgreSQL.
+                  An Niên sử dụng xác thực Google (Firebase Authentication) để nhận diện tài khoản (tên hiển thị, email, ảnh đại diện). Hộp thuốc 4 buổi, cài đặt hiển thị, Locket, lịch hẹn và giao dịch được lưu tách biệt theo từng tài khoản trên cơ sở dữ liệu thời gian thực Cloud Firestore và bảo vệ bằng quy tắc phân quyền nghiêm ngặt.
                 </p>
               </div>
               <div className="space-y-1 border-t border-[#EAE2D6] pt-3">
@@ -330,6 +335,8 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
                     {ROLE_LIST.map((item) => {
                       const Icon = item.icon;
                       const isCurrent = effectiveRole === item.id;
+                      const isAdminLocked =
+                        appMode === 'real' && item.id === 'admin' && !isVerifiedAdmin;
                       return (
                         <button
                           key={item.id}
@@ -337,7 +344,11 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
                           disabled={switchingRole !== null}
                           onClick={() => void handleRoleSwitch(item.id)}
                           className={`w-full min-h-[56px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
-                            isCurrent ? 'bg-[#FAF5ED]' : 'hover:bg-[#FAF9F6]'
+                            isCurrent
+                              ? 'bg-[#FAF5ED]'
+                              : isAdminLocked
+                                ? 'bg-[#F8F5EE] opacity-80 hover:bg-[#F3EFE6]'
+                                : 'hover:bg-[#FAF9F6]'
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
@@ -350,11 +361,17 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
                               <p className="text-xs font-extrabold text-[#231F1C] truncate">
                                 {item.label}
                               </p>
-                              <p className="text-[11px] text-[#615A52] truncate">{item.sub}</p>
+                              <p className="text-[11px] text-[#615A52] truncate">
+                                {isAdminLocked
+                                  ? 'Chỉ tài khoản Quản trị được cấp quyền'
+                                  : item.sub}
+                              </p>
                             </div>
                           </div>
                           {isCurrent ? (
                             <Check className="w-4 h-4 text-[#2E7D32] shrink-0" />
+                          ) : isAdminLocked ? (
+                            <Lock className="w-4 h-4 text-[#8B7355] shrink-0" />
                           ) : (
                             <ChevronRight className="w-4 h-4 text-[#9C9489] shrink-0" />
                           )}
@@ -517,6 +534,37 @@ export const AccountSettingsSheet: React.FC<AccountSettingsSheetProps> = ({
                       <span className="flex items-center gap-2.5">
                         <ArrowLeftRight className="w-4 h-4 text-[#C84B1B]" />
                         <span>Thoát Demo · Quay về tài khoản độc lập</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#9C9489]" />
+                    </button>
+                  )}
+
+                  {appMode === 'real' && (
+                    <button
+                      type="button"
+                      disabled={seedingSample}
+                      onClick={async () => {
+                        setSeedingSample(true);
+                        try {
+                          const ok = await seedRealAccountWithSampleData();
+                          if (ok) onClose();
+                        } finally {
+                          setSeedingSample(false);
+                        }
+                      }}
+                      className="w-full min-h-[48px] px-3.5 flex items-center justify-between text-xs font-bold text-[#231F1C] hover:bg-[#FAF9F6] disabled:opacity-60"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        {seedingSample ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#B85A32]" />
+                        ) : (
+                          <Database className="w-4 h-4 text-[#3D6B59]" />
+                        )}
+                        <span>
+                          {seedingSample
+                            ? 'Đang nạp bộ dữ liệu khởi đầu...'
+                            : 'Nạp bộ dữ liệu khởi đầu mẫu (Cloud Firestore)'}
+                        </span>
                       </span>
                       <ChevronRight className="w-4 h-4 text-[#9C9489]" />
                     </button>

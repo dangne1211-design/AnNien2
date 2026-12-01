@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -44,6 +45,68 @@ import {
   normalizeVietnamesePhone,
   ParsedPhoneContact,
 } from '../lib/phoneContacts';
+import { formatFriendlyFirestoreError } from '../lib/firebase';
+import {
+  acceptShiftFs,
+  bookShiftAndPaymentFs,
+  bootstrapUserWorkspaceFs,
+  checkInShiftFs,
+  checkIsVerifiedAdminFs,
+  checkOutShiftFs,
+  clearChatMessagesFs,
+  completeReminderFs,
+  createPayoutRequestFs,
+  createPeerSuggestionFs,
+  createRatingDisputeFs,
+  createReminderFs,
+  createSafetyReportFs,
+  generatePeerQrCode,
+  lookupInviteCodeFs,
+  pairPeerByQrFs,
+  processPayoutRequestFs,
+  resetOrSeedWorkspaceFs,
+  resolveRatingDisputeFs,
+  resolveSafetyReportFs,
+  respondFriendConnectionFs,
+  respondPeerSuggestionFs,
+  reviewPeerFriendFs,
+  reviewShiftReportFs,
+  rotateInviteCodeFs,
+  saveChatMessageFs,
+  sendFriendRequestFs,
+  sendPeerGreetingFs,
+  submitCtvRecheckFs,
+  submitFamilyRecheckFs,
+  submitShiftReportFs,
+  subscribeUserWorkspaceFs,
+  triggerDisputeRecheckFs,
+  updateAccountRoleFs,
+  updateConnectionPrivacyModeFs,
+  updateEmergencyFs,
+  updateLocketRepliesFs,
+  updateMedicationSlotFs,
+  updatePeerPrivacyFs,
+  updatePhoneNumberFs,
+  updateSeniorSettingsFs,
+  updateSleepTrackerFs,
+  updateUserDisplayProfileFs,
+  updateWeeklySummaryFs,
+  verifyPaymentAndShiftFs,
+  type StarterDataMode,
+} from '../lib/firestoreRepo';
+import {
+  getOrCreateDeviceId,
+  getSavedSharedPersona,
+  registerMyContactLookupFs,
+  subscribeMyConversationsFs,
+} from '../lib/directChatRepo';
+import {
+  appendLiveLocketVoiceReplyFs,
+  markLiveLocketSeenFs,
+  playGentleLocketChime,
+  publishLiveLocketPostFs,
+  subscribeLiveLocketPostsFs,
+} from '../lib/liveLocketRepo';
 import {
   AppMode,
   ChatMessage,
@@ -51,6 +114,7 @@ import {
   CompanionShift,
   ConnectionPrivacyMode,
   ContactMatchItem,
+  DirectConversation,
   ElderMood,
   EmergencyState,
   FriendConnection,
@@ -58,6 +122,7 @@ import {
   FriendConnectionStatus,
   GroundingPlaceLink,
   LocketPost,
+  LocketRecipientTarget,
   LocketVoiceReply,
   MedicationPill,
   MedicationSessionId,
@@ -107,9 +172,13 @@ interface AnNhienContextValue {
   toggleViewLayout: () => void;
   accountRole: UserRole | null;
   cloudStateLoaded: boolean;
+  isVerifiedAdmin: boolean;
+  starterMode: StarterDataMode;
+  firestoreError: Error | null;
   adminUnlocked: boolean;
   unlockAdminWithToken: (adminToken: string) => void;
-  selectAccountRole: (role: UserRole, adminTokenOverride?: string) => Promise<boolean>;
+  selectAccountRole: (role: UserRole, starterMode?: StarterDataMode) => Promise<boolean>;
+  seedRealAccountWithSampleData: () => Promise<boolean>;
   accountSheetOpen: boolean;
   setAccountSheetOpen: (open: boolean) => void;
   connectionsSheetOpen: boolean;
@@ -177,6 +246,11 @@ interface AnNhienContextValue {
   ) => Promise<void>;
   clearChatHistory: () => void;
 
+  // Real-Time Direct Messaging (2 Accounts & Shared 1 Account)
+  directConversations: DirectConversation[];
+  unreadDirectChatCount: number;
+  markDirectConversationSeen: (conversationId: string, seenAtMs?: number) => void;
+
   completeReminder: (id: string) => void;
   addReminder: (time: string, title: string, category: ReminderCategory, note?: string) => void;
   medicationSlots: MedicationSlot[];
@@ -194,13 +268,18 @@ interface AnNhienContextValue {
   updateMedicationSlotTime: (sessionId: MedicationSessionId, time: string) => void;
   seniorSettings: SeniorDisplaySettings;
   updateSeniorSettings: (patch: Partial<SeniorDisplaySettings>) => void;
+  // High-Speed Real-Time Locket Showcase (Auto full-screen + chime on Elder's UI)
+  incomingLiveLocket: LocketPost | null;
+  dismissIncomingLiveLocket: () => void;
+  openLiveLocketShowcase: (post: LocketPost) => void;
   addLocketPost: (
     imageUrl: string,
     caption: string,
     senderName: string,
     senderRelation: string,
     senderAvatar: string,
-    voice?: { audioUrl: string; durationSec: number }
+    voice?: { audioUrl: string; durationSec: number },
+    target?: LocketRecipientTarget
   ) => void;
   addLocketVoiceReply: (params: {
     locketPostId: string;
@@ -399,7 +478,6 @@ interface AnNhienContextValue {
 }
 
 const STORAGE_KEY = 'annhien_app_state_v9';
-const REAL_PREFS_PREFIX = 'annhien_real_prefs_v1_';
 const VIEW_LAYOUT_STORAGE_KEY = 'annhien_view_layout_v1';
 const DESKTOP_LAYOUT_MIN_WIDTH = 768;
 
@@ -437,24 +515,6 @@ const EMPTY_REAL_PEER_PRIVACY: PeerPrivacyProfile = {
   peerArea: 'TP.HCM',
   peerHobbies: [],
   qrPairCode: '',
-};
-
-const loadRealUserLocalPrefs = (
-  uid: string
-): {
-  medicationSlots?: MedicationSlot[];
-  seniorSettings?: SeniorDisplaySettings;
-} | null => {
-  try {
-    const raw = window.localStorage.getItem(`${REAL_PREFS_PREFIX}${uid}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as {
-      medicationSlots?: MedicationSlot[];
-      seniorSettings?: SeniorDisplaySettings;
-    };
-  } catch {
-    return null;
-  }
 };
 
 const getCurrentTimeHHMM = () => {
@@ -571,12 +631,14 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     typeof window !== 'undefined' ? window.innerWidth >= DESKTOP_LAYOUT_MIN_WIDTH : true
   );
   const [accountRole, setAccountRole] = useState<UserRole | null>(null);
+  const [hasProfileDoc, setHasProfileDoc] = useState<boolean>(false);
+  const [isVerifiedAdmin, setIsVerifiedAdmin] = useState<boolean>(false);
+  const [starterMode, setStarterMode] = useState<StarterDataMode>('blank');
+  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
   const [cloudStateLoaded, setCloudStateLoaded] = useState<boolean>(false);
   const [manualSyncScope, setManualSyncScope] = useState<
     'all' | 'dashboard' | 'schedule' | null
   >(null);
-  // Signed Admin unlock token kept strictly in React memory (never persisted to storage)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
   const [accountSheetOpen, setAccountSheetOpen] = useState<boolean>(false);
   const [connectionsSheetOpen, setConnectionsSheetOpen] = useState<boolean>(false);
   const [adminPinOpen, setAdminPinOpen] = useState<boolean>(false);
@@ -719,6 +781,27 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     volunteer: 0,
     admin: 0,
   });
+  const [directConversations, setDirectConversations] = useState<DirectConversation[]>([]);
+  const [liveLocketPosts, setLiveLocketPosts] = useState<LocketPost[]>([]);
+  const [incomingLiveLocket, setIncomingLiveLocket] = useState<LocketPost | null>(null);
+  const [pendingDemoIncomingLocket, setPendingDemoIncomingLocket] = useState<LocketPost | null>(
+    null
+  );
+  const liveLocketHydratedRef = useRef(false);
+  const liveLocketWatermarkRef = useRef(0);
+  const localDeviceIdRef = useRef<string>(getOrCreateDeviceId());
+  const activeRoleRef = useRef<UserRole>(activeRole);
+  useEffect(() => {
+    activeRoleRef.current = activeRole;
+  }, [activeRole]);
+  const [directChatSeenMap, setDirectChatSeenMap] = useState<Record<string, number>>(() => {
+    try {
+      const raw = window.localStorage.getItem('annhien_direct_chat_seen_v1');
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const showToast = useCallback(
     (text: string, tone: 'default' | 'safe' | 'sos' = 'default') => {
@@ -735,32 +818,18 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setToast(null);
   }, []);
 
-  const authedFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getIdToken(false);
-      if (!token) return null;
-      const doReq = (bearer: string) =>
-        fetch(url, {
-          ...init,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${bearer}`,
-            ...(init?.headers ?? {}),
-          },
-        });
-      let res = await doReq(token);
-      if (res.status === 401) {
-        const refreshed = await getIdToken(true);
-        if (refreshed && refreshed !== token) {
-          res = await doReq(refreshed);
-        }
+  const handleFsMutationError = useCallback(
+    (err: unknown) => {
+      const friendly = formatFriendlyFirestoreError(err);
+      showToast(friendly.message, 'sos');
+      if (friendly.upgradeUrl) {
+        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
       }
-      return res;
     },
-    [getIdToken]
+    [showToast]
   );
 
-  // Reset cloud role & in-memory Admin unlock when user signs out
+  // Reset cloud role & Firestore subscription when user signs out
   const userUid = user?.uid ?? null;
   const userDisplayName = user?.displayName ?? null;
   const isRealAuthed = appMode === 'real' && Boolean(userUid);
@@ -792,66 +861,20 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const refreshConnections = useCallback(async () => {
     if (!isRealAuthed) return;
-    setConnectionsLoading(true);
-    try {
-      const res = await authedFetch('/api/friends');
-      if (res && res.ok) {
-        const data = await res.json();
-        applyConnectionsOverview(data);
-      }
-    } catch {
-      // ignore transient network errors
-    } finally {
-      setConnectionsLoading(false);
-    }
-  }, [isRealAuthed, authedFetch, applyConnectionsOverview]);
-
-  const applySafePeerOverview = useCallback(
-    (overview: {
-      privacy?: PeerPrivacyProfile;
-      peerFriends?: PeerFriend[];
-      peerMessages?: PeerMessage[];
-      peerSuggestions?: PeerSuggestion[];
-      safetyReports?: SafetyReport[];
-    }) => {
-      if (overview.privacy) setPeerPrivacy(overview.privacy);
-      if (Array.isArray(overview.peerFriends)) setPeerFriends(overview.peerFriends);
-      if (Array.isArray(overview.peerMessages)) setPeerMessages(overview.peerMessages);
-      if (Array.isArray(overview.peerSuggestions)) {
-        setPeerSuggestions(overview.peerSuggestions);
-      }
-      if (Array.isArray(overview.safetyReports)) setSafetyReports(overview.safetyReports);
-    },
-    []
-  );
+    // Live Firestore onSnapshot keeps friendConnections & inviteCode continuously synced
+    setConnectionsLoading(false);
+  }, [isRealAuthed]);
 
   const refreshSafePeers = useCallback(async () => {
     if (!isRealAuthed) return;
-    try {
-      const res = await authedFetch('/api/peers');
-      if (res && res.ok) {
-        const data = await res.json();
-        applySafePeerOverview(data);
-      }
-    } catch {
-      // ignore transient errors
-    }
-  }, [isRealAuthed, authedFetch, applySafePeerOverview]);
+    // Live Firestore onSnapshot keeps peerFriends, peerMessages, peerSuggestions & safetyReports synced
+  }, [isRealAuthed]);
 
-  const resetStateToEmptyReal = useCallback((uid?: string | null) => {
-    const prefs = uid ? loadRealUserLocalPrefs(uid) : null;
+  const resetStateToEmptyReal = useCallback(() => {
     setLocketPosts([]);
     setReminders([]);
-    setMedicationSlots(
-      prefs?.medicationSlots && prefs.medicationSlots.length === 4
-        ? prefs.medicationSlots
-        : createEmptyMedicationSlots()
-    );
-    setSeniorSettings(
-      prefs?.seniorSettings
-        ? { ...DEFAULT_SENIOR_DISPLAY_SETTINGS, ...prefs.seniorSettings }
-        : DEFAULT_SENIOR_DISPLAY_SETTINGS
-    );
+    setMedicationSlots(createEmptyMedicationSlots());
+    setSeniorSettings(DEFAULT_SENIOR_DISPLAY_SETTINGS);
     setShifts([]);
     setActiveShiftId('');
     setReports([]);
@@ -874,7 +897,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIncomingRequests([]);
     setOutgoingRequests([]);
     setPeerPrivacy(EMPTY_REAL_PEER_PRIVACY);
-    setPeerDirectory([]);
+    setPeerDirectory(VERIFIED_PEER_QR_DIRECTORY);
     setPeerFriends([]);
     setPeerMessages([]);
     setPeerSuggestions([]);
@@ -954,123 +977,6 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [applyConnectionsOverview]);
 
-  const applyCloudStatePayload = useCallback(
-    (data: Record<string, unknown>, syncRole: boolean) => {
-      const stripAiImg = (url?: string) =>
-        typeof url === 'string' && url.includes('/src/assets/images/') ? '' : (url ?? '');
-
-      if (Array.isArray(data.locketPosts)) {
-        setLocketPosts(
-          (data.locketPosts as LocketPost[]).map((p) => ({
-            ...p,
-            imageUrl: stripAiImg(p.imageUrl),
-            senderAvatar: stripAiImg(p.senderAvatar),
-          }))
-        );
-      } else {
-        setLocketPosts([]);
-      }
-
-      if (Array.isArray(data.reminders)) {
-        setReminders(data.reminders as Reminder[]);
-      } else {
-        setReminders([]);
-      }
-
-      if (Array.isArray(data.shifts)) {
-        const nextShifts = data.shifts as CompanionShift[];
-        setShifts(nextShifts);
-        setActiveShiftId((prev) =>
-          nextShifts.some((s) => s.id === prev) ? prev : (nextShifts[0]?.id ?? '')
-        );
-      } else {
-        setShifts([]);
-        setActiveShiftId('');
-      }
-
-      setPayments(Array.isArray(data.payments) ? (data.payments as PaymentTransaction[]) : []);
-      setPayouts(Array.isArray(data.payouts) ? (data.payouts as PayoutRequest[]) : []);
-
-      const nextReports = Array.isArray(data.reports)
-        ? (data.reports as ShiftReport[]).map((rep) => ({
-            ...rep,
-            companionAvatar: stripAiImg(rep.companionAvatar),
-          }))
-        : [];
-      setReports(nextReports);
-
-      setRatingDisputes(
-        Array.isArray(data.ratingDisputes) ? (data.ratingDisputes as RatingDispute[]) : []
-      );
-
-      const nextHours = typeof data.volunteerHours === 'number' ? data.volunteerHours : 0;
-      const nextRating = calculateEffectiveCtvRating(nextReports, 0, 0);
-      setVolunteer(computeVolunteerProfile(nextHours, nextRating));
-
-      setWeeklyFreeHoursUsed(
-        typeof data.weeklyFreeHoursUsed === 'number' ? data.weeklyFreeHoursUsed : 0
-      );
-      setWeeklyCommunityHours(
-        typeof data.weeklyCommunityHours === 'number' ? data.weeklyCommunityHours : 0
-      );
-      setPreferredCompanionId(
-        typeof data.preferredCompanionId === 'string' ? data.preferredCompanionId : null
-      );
-      setWeeklySummary(
-        data.weeklySummary ? (data.weeklySummary as WeeklySummaryData) : null
-      );
-
-      const sleepObj = data.sleepTracker as SleepTrackerState | undefined;
-      if (sleepObj && Array.isArray(sleepObj.history)) {
-        setSleepTracker(sleepObj);
-      } else {
-        setSleepTracker(createEmptySleepTracker());
-      }
-
-      setEmergency(
-        data.emergency ? (data.emergency as EmergencyState) : { active: false }
-      );
-
-      if (Array.isArray(data.chatMessages) && data.chatMessages.length > 0) {
-        setChatMessages([REAL_WELCOME_CHAT, ...(data.chatMessages as ChatMessage[])]);
-      } else {
-        setChatMessages([REAL_WELCOME_CHAT]);
-      }
-
-      if (data.userProfile && typeof data.userProfile === 'object') {
-        const prof = data.userProfile as {
-          displayName?: string | null;
-          photoUrl?: string | null;
-        };
-        if (typeof prof.displayName === 'string' && prof.displayName.trim()) {
-          setSavedProfileName(prof.displayName.trim());
-        } else {
-          setSavedProfileName(null);
-        }
-        if (prof.photoUrl !== undefined && prof.photoUrl !== null) {
-          setSavedProfilePhoto(String(prof.photoUrl));
-        } else {
-          setSavedProfilePhoto(null);
-        }
-      }
-
-      if (syncRole) {
-        if (
-          data.accountRole === 'senior' ||
-          data.accountRole === 'family' ||
-          data.accountRole === 'volunteer' ||
-          data.accountRole === 'admin'
-        ) {
-          setAccountRole(data.accountRole);
-          setActiveRoleState(data.accountRole);
-        } else {
-          setAccountRole(null);
-        }
-      }
-    },
-    []
-  );
-
   const isInitialCloudHydrating = appMode === 'real' && Boolean(userUid) && !cloudStateLoaded;
   const isSyncingData = isInitialCloudHydrating || manualSyncScope !== null;
   const syncingScope: 'all' | 'dashboard' | 'schedule' | null = isInitialCloudHydrating
@@ -1081,7 +987,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (scope: 'all' | 'dashboard' | 'schedule' = 'all') => {
       if (manualSyncScope !== null) return;
       setManualSyncScope(scope);
-      const minShimmerMs = isRealAuthed ? 480 : 560;
+      const minShimmerMs = isRealAuthed ? 420 : 520;
       const minDelay = new Promise<void>((resolve) => {
         window.setTimeout(resolve, minShimmerMs);
       });
@@ -1093,59 +999,38 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : 'hệ thống';
 
       try {
-        if (isRealAuthed) {
-          const [stateRes, friendsRes, peersRes] = await Promise.all([
-            authedFetch('/api/state'),
-            authedFetch('/api/friends'),
-            authedFetch('/api/peers'),
-            minDelay,
-          ]);
-          let ok = false;
-          if (stateRes && stateRes.ok) {
-            const data = await stateRes.json();
-            applyCloudStatePayload(data, false);
-            ok = true;
-          }
-          if (friendsRes && friendsRes.ok) {
-            const friendsData = await friendsRes.json();
-            applyConnectionsOverview(friendsData);
-          }
-          if (peersRes && peersRes.ok) {
-            const peersData = await peersRes.json();
-            applySafePeerOverview(peersData);
-          }
-          showToast(
-            ok
-              ? `Đã làm mới dữ liệu ${scopeLabel} từ Cloud SQL`
-              : `Không thể đồng bộ ${scopeLabel}, giữ nguyên dữ liệu hiện tại`,
-            ok ? 'safe' : 'default'
-          );
+        if (isRealAuthed && user) {
+          const [verified] = await Promise.all([checkIsVerifiedAdminFs(user), minDelay]);
+          setIsVerifiedAdmin(verified);
+          showToast(`Đã đồng bộ thời gian thực ${scopeLabel} với Cloud Firestore`, 'safe');
         } else {
           await minDelay;
           showToast(`Đã cập nhật dữ liệu ${scopeLabel} mới nhất`, 'safe');
         }
-      } catch {
-        showToast(`Chưa thể làm mới ${scopeLabel} lúc này`, 'default');
+      } catch (err) {
+        handleFsMutationError(err);
       } finally {
         setManualSyncScope(null);
       }
     },
-    [
-      manualSyncScope,
-      isRealAuthed,
-      authedFetch,
-      applyCloudStatePayload,
-      applyConnectionsOverview,
-      applySafePeerOverview,
-      showToast,
-    ]
+    [manualSyncScope, isRealAuthed, user, showToast, handleFsMutationError]
   );
 
+  // Switch back to Real mode automatically when a Google account signs in
+  useEffect(() => {
+    if (userUid) {
+      setAppMode('real');
+    }
+  }, [userUid]);
+
+  // Real-Time Cloud Firestore Workspace Subscription (Strict Isolation from Demo Mode)
   useEffect(() => {
     if (!userUid) {
       setAccountRole(null);
+      setHasProfileDoc(false);
+      setIsVerifiedAdmin(false);
       setCloudStateLoaded(false);
-      setAdminToken(null);
+      setFirestoreError(null);
       try {
         const raw = window.localStorage.getItem('annhien_demo_profile_v1');
         if (raw) {
@@ -1173,98 +1058,160 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
 
-    // Independent Google account signed in: wipe any prior Demo/previous-account state immediately
-    setAppMode('real');
+    if (appMode === 'demo') {
+      return;
+    }
+
+    // Independent Google account in Real mode: wipe any prior Demo/previous-account state immediately
     setAccountRole(null);
-    setAdminToken(null);
+    setHasProfileDoc(false);
     setSavedProfileName(null);
     setSavedProfilePhoto(null);
-    resetStateToEmptyReal(userUid);
+    setFirestoreError(null);
+    resetStateToEmptyReal();
 
     let cancelled = false;
+    let didGreet = false;
     setCloudStateLoaded(false);
 
-    // Safety guard: never leave the user stuck on the boot overlay if /api/state stalls
     const hydrationTimeout = window.setTimeout(() => {
       if (!cancelled) setCloudStateLoaded(true);
     }, 6000);
 
-    const loadCloudState = async () => {
-      try {
-        const res = await authedFetch('/api/state');
-        if (!res || !res.ok || cancelled) {
-          if (!cancelled) setCloudStateLoaded(true);
-          return;
-        }
-        const data = await res.json();
+    if (user) {
+      void checkIsVerifiedAdminFs(user).then((verified) => {
+        if (!cancelled) setIsVerifiedAdmin(verified);
+      });
+    }
+
+    const unsubscribe = subscribeUserWorkspaceFs(
+      userUid,
+      {
+        onProfile: (profile) => {
+          if (cancelled) return;
+          if (!profile) {
+            setHasProfileDoc(false);
+            setAccountRole(null);
+            return;
+          }
+          setHasProfileDoc(true);
+          setAccountRole(profile.accountRole);
+          setActiveRoleState(profile.accountRole);
+          setSavedProfileName(profile.displayName || null);
+          setSavedProfilePhoto(profile.photoUrl);
+          setMyPhoneNumber(profile.phoneNumber || null);
+          setMyInviteCode(profile.inviteCode || '');
+          setConnectionPrivacyMode(profile.connectionPrivacyMode);
+          setSeniorSettings(profile.seniorSettings);
+          setPeerPrivacy(profile.peerPrivacy);
+          setSleepTracker(profile.sleepTracker);
+          setWeeklyFreeHoursUsed(profile.weeklyFreeHoursUsed);
+          setWeeklyCommunityHours(profile.weeklyCommunityHours);
+          setVolunteer((prev) =>
+            computeVolunteerProfile(profile.volunteerHours, prev.effectiveRating)
+          );
+          setPreferredCompanionId(profile.preferredCompanionId || null);
+          setWeeklySummary(profile.weeklySummary);
+          setStarterMode(profile.starterMode);
+
+          if (!didGreet) {
+            didGreet = true;
+            const greetedName = profile.displayName?.trim() || userDisplayName || 'bạn';
+            showToast(`Xin chào ${greetedName} · Đã đồng bộ Cloud Firestore`, 'safe');
+          }
+        },
+        onMedications: (slots) => {
+          if (!cancelled) setMedicationSlots(slots);
+        },
+        onReminders: (list) => {
+          if (!cancelled) setReminders(list);
+        },
+        onLocketPosts: (list) => {
+          if (!cancelled) setLocketPosts(list);
+        },
+        onChatMessages: (list) => {
+          if (!cancelled) {
+            setChatMessages(
+              list.length > 0 ? [REAL_WELCOME_CHAT, ...list] : [REAL_WELCOME_CHAT]
+            );
+          }
+        },
+        onPeerFriends: (list) => {
+          if (!cancelled) setPeerFriends(list);
+        },
+        onPeerMessages: (list) => {
+          if (!cancelled) setPeerMessages(list);
+        },
+        onPeerSuggestions: (list) => {
+          if (!cancelled) setPeerSuggestions(list);
+        },
+        onSafetyReports: (list) => {
+          if (!cancelled) setSafetyReports(list);
+        },
+        onShifts: (list) => {
+          if (!cancelled) {
+            setShifts(list);
+            setActiveShiftId((prev) =>
+              list.some((s) => s.id === prev) ? prev : (list[0]?.id ?? '')
+            );
+          }
+        },
+        onShiftReports: (list) => {
+          if (!cancelled) setReports(list);
+        },
+        onRatingDisputes: (list) => {
+          if (!cancelled) setRatingDisputes(list);
+        },
+        onPayments: (list) => {
+          if (!cancelled) setPayments(list);
+        },
+        onPayouts: (list) => {
+          if (!cancelled) setPayouts(list);
+        },
+        onEmergency: (em) => {
+          if (!cancelled) setEmergency(em);
+        },
+        onFriendConnections: (conns) => {
+          if (!cancelled) {
+            setFriends(conns.friends);
+            setIncomingRequests(conns.incomingRequests);
+            setOutgoingRequests(conns.outgoingRequests);
+          }
+        },
+        onInitialReady: () => {
+          if (!cancelled) {
+            setCloudStateLoaded(true);
+            window.clearTimeout(hydrationTimeout);
+          }
+        },
+      },
+      (err) => {
         if (cancelled) return;
-
-        applyCloudStatePayload(data, true);
         setCloudStateLoaded(true);
-        // Load real Cloud SQL friend connections & safe peer overview alongside state
-        try {
-          const [friendsRes, peersRes] = await Promise.all([
-            authedFetch('/api/friends'),
-            authedFetch('/api/peers'),
-          ]);
-          if (friendsRes && friendsRes.ok && !cancelled) {
-            const friendsData = await friendsRes.json();
-            applyConnectionsOverview(friendsData);
-          }
-          if (peersRes && peersRes.ok && !cancelled) {
-            const peersData = await peersRes.json();
-            applySafePeerOverview(peersData);
-          }
-        } catch {
-          // ignore
-        }
-        const greetedName =
-          (data.userProfile &&
-          typeof data.userProfile.displayName === 'string' &&
-          data.userProfile.displayName.trim()
-            ? data.userProfile.displayName.trim()
-            : userDisplayName) || 'bạn';
-        showToast(`Xin chào ${greetedName} · Tài khoản độc lập đã sẵn sàng`, 'safe');
-      } catch {
-        if (!cancelled) setCloudStateLoaded(true);
-      } finally {
         window.clearTimeout(hydrationTimeout);
+        handleFsMutationError(err);
       }
-    };
+    );
 
-    loadCloudState();
     return () => {
       cancelled = true;
       window.clearTimeout(hydrationTimeout);
+      unsubscribe();
     };
   }, [
     userUid,
+    user,
     userDisplayName,
-    authedFetch,
+    appMode,
     showToast,
     resetStateToEmptyReal,
     hydrateDemoStateFromStorage,
-    applyCloudStatePayload,
-    applyConnectionsOverview,
-    applySafePeerOverview,
+    handleFsMutationError,
   ]);
 
-  // Persist Demo cache ONLY in Demo mode, and per-UID local preferences ONLY in Real mode
+  // Persist Demo cache ONLY in Demo mode (Real mode persists 100% in Cloud Firestore)
   useEffect(() => {
     if (appMode === 'real') {
-      if (userUid && cloudStateLoaded) {
-        try {
-          window.localStorage.setItem(
-            `${REAL_PREFS_PREFIX}${userUid}`,
-            JSON.stringify({
-              medicationSlots,
-              seniorSettings,
-            })
-          );
-        } catch {
-          // ignore
-        }
-      }
       return;
     }
 
@@ -1441,6 +1388,184 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [user, savedProfileName, savedProfilePhoto]);
 
+  const markDirectConversationSeen = useCallback(
+    (conversationId: string, seenAtMs = Date.now()) => {
+      setDirectChatSeenMap((prev) => {
+        const current = prev[conversationId] ?? 0;
+        if (seenAtMs <= current) return prev;
+        const next = { ...prev, [conversationId]: seenAtMs };
+        try {
+          window.localStorage.setItem('annhien_direct_chat_seen_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Real-time direct chat conversation list subscription
+  useEffect(() => {
+    if (appMode !== 'real' || !userUid) {
+      setDirectConversations([]);
+      return;
+    }
+    const unsub = subscribeMyConversationsFs(userUid, (list) => {
+      setDirectConversations(list);
+    });
+    return () => unsub();
+  }, [appMode, userUid]);
+
+  // High-speed real-time Family Locket subscription (1 shared account & 2 Google accounts)
+  useEffect(() => {
+    if (appMode !== 'real' || !userUid) {
+      setLiveLocketPosts([]);
+      setIncomingLiveLocket(null);
+      liveLocketHydratedRef.current = false;
+      liveLocketWatermarkRef.current = 0;
+      return;
+    }
+
+    liveLocketHydratedRef.current = false;
+    liveLocketWatermarkRef.current = 0;
+
+    const unsub = subscribeLiveLocketPostsFs(userUid, (list) => {
+      setLiveLocketPosts(list);
+
+      const maxMs = list.reduce((acc, item) => Math.max(acc, item.createdAtMs ?? 0), 0);
+      if (!liveLocketHydratedRef.current) {
+        // First snapshot initializes watermark only — never trigger an arrival popup on cold load
+        liveLocketHydratedRef.current = true;
+        liveLocketWatermarkRef.current = Math.max(maxMs, Date.now() - 2000);
+        return;
+      }
+
+      const myDeviceId = localDeviceIdRef.current;
+      const newestArrival = list.find((item) => {
+        const ts = item.createdAtMs ?? 0;
+        if (ts <= liveLocketWatermarkRef.current) return false;
+        // Never pop up over the sending device itself
+        if (item.senderDeviceId && item.senderDeviceId === myDeviceId) return false;
+        // In 2-account mode, only pop up on the recipient account
+        if (item.deliveryMode === 'two_accounts' && item.recipientUid !== userUid) {
+          return false;
+        }
+        return true;
+      });
+
+      if (maxMs > liveLocketWatermarkRef.current) {
+        liveLocketWatermarkRef.current = maxMs;
+      }
+
+      if (newestArrival) {
+        if (activeRoleRef.current === 'senior') {
+          setIncomingLiveLocket(newestArrival);
+          playGentleLocketChime();
+          void markLiveLocketSeenFs(newestArrival.id);
+        } else {
+          showToast(`Ảnh Locket mới từ ${newestArrival.senderName} đã đồng bộ`, 'safe');
+        }
+      }
+    });
+
+    return () => unsub();
+  }, [appMode, userUid]);
+
+  // In Demo mode, if Family just sent a Locket and user switches to Senior role, show the live popup!
+  useEffect(() => {
+    if (appMode === 'demo' && activeRole === 'senior' && pendingDemoIncomingLocket) {
+      setIncomingLiveLocket(pendingDemoIncomingLocket);
+      setPendingDemoIncomingLocket(null);
+      playGentleLocketChime();
+    }
+  }, [appMode, activeRole, pendingDemoIncomingLocket]);
+
+  // Keep incomingLiveLocket synced with live replies/updates while overlay is open
+  useEffect(() => {
+    if (!incomingLiveLocket) return;
+    const latest = liveLocketPosts.find((p) => p.id === incomingLiveLocket.id);
+    if (latest && latest !== incomingLiveLocket) {
+      setIncomingLiveLocket(latest);
+    }
+  }, [liveLocketPosts, incomingLiveLocket]);
+
+  const dismissIncomingLiveLocket = useCallback(() => {
+    setIncomingLiveLocket(null);
+  }, []);
+
+  const openLiveLocketShowcase = useCallback(
+    (post: LocketPost) => {
+      setIncomingLiveLocket(post);
+      if (appMode === 'real' && post.isLiveSync && !post.seenByRecipientAtMs) {
+        void markLiveLocketSeenFs(post.id);
+      }
+    },
+    [appMode]
+  );
+
+  // Unified Locket feed (Real-time liveLocketPosts merged ahead of legacy posts)
+  const mergedLocketPosts = useMemo(() => {
+    if (appMode !== 'real') return locketPosts;
+    const seenIds = new Set<string>();
+    const combined: LocketPost[] = [];
+    for (const p of liveLocketPosts) {
+      if (!seenIds.has(p.id)) {
+        seenIds.add(p.id);
+        combined.push(p);
+      }
+    }
+    for (const p of locketPosts) {
+      if (!seenIds.has(p.id)) {
+        seenIds.add(p.id);
+        combined.push(p);
+      }
+    }
+    return combined;
+  }, [appMode, liveLocketPosts, locketPosts]);
+
+  // Automatically index signed-in user's email & phone hashes for Google Contacts & direct lookup
+  useEffect(() => {
+    if (appMode !== 'real' || !userUid || !cloudStateLoaded || !accountRole) {
+      return;
+    }
+    void registerMyContactLookupFs(userUid, {
+      email: user?.email ?? null,
+      phoneNumber: myPhoneNumber,
+      displayName: userProfile.displayName || user?.displayName || 'Thành viên An Niên',
+      photoUrl: userProfile.photoUrl || '',
+      role: accountRole,
+    });
+  }, [
+    appMode,
+    userUid,
+    cloudStateLoaded,
+    accountRole,
+    user?.email,
+    user?.displayName,
+    myPhoneNumber,
+    userProfile.displayName,
+    userProfile.photoUrl,
+  ]);
+
+  const unreadDirectChatCount = useMemo(() => {
+    if (appMode === 'demo') {
+      return directChatSeenMap['demo_shared_family'] ? 0 : 1;
+    }
+    if (!userUid) return 0;
+    const mySharedPersona = getSavedSharedPersona(accountRole ?? activeRole);
+    return directConversations.reduce((count, conv) => {
+      if (!conv.lastMessageType || !conv.lastMessageAtMs) return count;
+      const seenAt = directChatSeenMap[conv.id] ?? 0;
+      if (conv.lastMessageAtMs <= seenAt) return count;
+      const sentByMe =
+        conv.kind === 'shared_account'
+          ? conv.lastMessageSenderPersona === mySharedPersona
+          : conv.lastMessageSenderUid === userUid;
+      return sentByMe ? count : count + 1;
+    }, 0);
+  }, [appMode, userUid, accountRole, activeRole, directConversations, directChatSeenMap]);
+
   const updateUserProfile: AnNhienContextValue['updateUserProfile'] = useCallback(
     async (patch) => {
       let nextName = savedProfileName;
@@ -1457,49 +1582,35 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         nextPhoto = patch.photoUrl === null ? '' : patch.photoUrl.trim();
       }
 
-      if (user) {
+      if (user && appMode === 'real') {
         try {
-          const res = await authedFetch('/api/profile', {
-            method: 'PUT',
-            body: JSON.stringify({
-              ...(patch.displayName !== undefined ? { displayName: nextName } : {}),
-              ...(patch.photoUrl !== undefined ? { photoUrl: nextPhoto } : {}),
-            }),
-          });
-          if (!res) {
-            return { ok: false, error: 'Chưa xác thực được tài khoản Google.' };
+          const resolvedName =
+            nextName ||
+            user.displayName?.trim() ||
+            (user.email?.includes('@') ? user.email.split('@')[0] : 'Người dùng An Niên');
+          const resolvedPhoto = nextPhoto !== null ? nextPhoto : (user.photoURL?.trim() || '');
+          if (hasProfileDoc) {
+            await updateUserDisplayProfileFs(user.uid, myInviteCode, {
+              displayName: resolvedName,
+              photoUrl: resolvedPhoto,
+            });
           }
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            return {
-              ok: false,
-              error: String(data?.error || 'Không thể lưu thay đổi hồ sơ.'),
-            };
-          }
-
-          if (data?.profile) {
-            if (typeof data.profile.displayName === 'string' && data.profile.displayName.trim()) {
-              setSavedProfileName(data.profile.displayName.trim());
-            }
-            if (data.profile.photoUrl !== undefined && data.profile.photoUrl !== null) {
-              setSavedProfilePhoto(String(data.profile.photoUrl));
-            }
-          } else {
-            if (patch.displayName !== undefined) setSavedProfileName(nextName);
-            if (patch.photoUrl !== undefined) setSavedProfilePhoto(nextPhoto);
-          }
+          if (patch.displayName !== undefined) setSavedProfileName(resolvedName);
+          if (patch.photoUrl !== undefined) setSavedProfilePhoto(resolvedPhoto);
 
           await updateAuthDisplayProfile({
-            displayName: patch.displayName !== undefined ? (nextName ?? undefined) : undefined,
+            displayName: patch.displayName !== undefined ? resolvedName : undefined,
             photoURL:
-              patch.photoUrl !== undefined && nextPhoto && nextPhoto.startsWith('https://')
-                ? nextPhoto
+              patch.photoUrl !== undefined && resolvedPhoto.startsWith('https://')
+                ? resolvedPhoto
                 : undefined,
           });
-          showToast('Đã cập nhật ảnh đại diện và hồ sơ của bạn', 'safe');
+          showToast('Đã cập nhật ảnh đại diện và hồ sơ lên Cloud Firestore', 'safe');
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Kết nối máy chủ bị gián đoạn, vui lòng thử lại.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          const friendly = formatFriendlyFirestoreError(err);
+          return { ok: false, error: friendly.message };
         }
       }
 
@@ -1519,11 +1630,14 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [
       user,
+      appMode,
+      hasProfileDoc,
+      myInviteCode,
       savedProfileName,
       savedProfilePhoto,
-      authedFetch,
       updateAuthDisplayProfile,
       showToast,
+      handleFsMutationError,
     ]
   );
 
@@ -1621,63 +1735,53 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (accountRole) {
       setActiveRoleState(accountRole);
     }
-    if (userUid) {
-      resetStateToEmptyReal(userUid);
-      void Promise.all([
-        authedFetch('/api/state'),
-        authedFetch('/api/friends'),
-        authedFetch('/api/peers'),
-      ])
-        .then(async ([stateRes, friendsRes, peersRes]) => {
-          if (stateRes && stateRes.ok) {
-            const stateData = await stateRes.json();
-            applyCloudStatePayload(stateData, true);
-          }
-          if (friendsRes && friendsRes.ok) {
-            const friendsData = await friendsRes.json();
-            applyConnectionsOverview(friendsData);
-          }
-          if (peersRes && peersRes.ok) {
-            const peersData = await peersRes.json();
-            applySafePeerOverview(peersData);
-          }
-        })
-        .catch(() => {});
-    }
-    showToast('Đã quay về tài khoản độc lập của bạn', 'safe');
+    showToast('Đã quay về tài khoản độc lập trên Cloud Firestore', 'safe');
   };
 
-  const unlockAdminWithToken = (token: string) => {
-    setAdminToken(token);
+  const unlockAdminWithToken = (_token: string) => {
+    if (isRealAuthed && !isVerifiedAdmin) {
+      setAdminPinOpen(false);
+      showToast(
+        'Tài khoản Google này chưa được cấp quyền Quản trị trên Firestore. Hãy xem thử trong chế độ Demo.',
+        'sos'
+      );
+      return;
+    }
     setAccountRole('admin');
     setActiveRoleState('admin');
     setAdminPinOpen(false);
     setUnreadBadges((prev) => ({ ...prev, admin: 0 }));
-    if (isRealAuthed) {
-      void authedFetch('/api/account/role', {
-        method: 'PATCH',
-        headers: { 'X-Admin-Token': token },
-        body: JSON.stringify({ role: 'admin' }),
-      }).catch(() => {});
+    if (isRealAuthed && userUid && hasProfileDoc) {
+      void updateAccountRoleFs(userUid, 'admin', myInviteCode).catch(handleFsMutationError);
     }
-    showToast('Đã xác thực mã PIN · Chào mừng Quản trị viên', 'safe');
+    showToast('Chào mừng Quản trị viên đã xác minh', 'safe');
   };
 
-  const selectAccountRole = async (role: UserRole): Promise<boolean> => {
+  const selectAccountRole = async (
+    role: UserRole,
+    chosenStarterMode: StarterDataMode = 'blank'
+  ): Promise<boolean> => {
     if (appMode === 'demo' || !user) {
       setActiveRole(role);
       return true;
     }
 
+    if (role === 'admin' && !isVerifiedAdmin) {
+      showToast(
+        'Chỉ tài khoản Quản trị được cấp quyền mới truy cập được vai trò Admin. Bạn có thể trải nghiệm Quản trị ở chế độ Demo.',
+        'sos'
+      );
+      return false;
+    }
+
     try {
-      const res = await authedFetch('/api/account/role', {
-        method: 'PATCH',
-        body: JSON.stringify({ role }),
-      });
-      if (!res || !res.ok) {
-        const data = await res?.json().catch(() => ({}));
-        showToast(data?.error || 'Không thể lưu vai trò tài khoản.', 'default');
-        return false;
+      if (!hasProfileDoc) {
+        const res = await bootstrapUserWorkspaceFs(user, role, chosenStarterMode);
+        setHasProfileDoc(true);
+        setStarterMode(chosenStarterMode);
+        setMyInviteCode(res.inviteCode);
+      } else {
+        await updateAccountRoleFs(user.uid, role, myInviteCode);
       }
       setAccountRole(role);
       setActiveRole(role);
@@ -1687,10 +1791,10 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         volunteer: 'Cộng tác viên Sinh viên',
         admin: 'Quản trị viên (Admin)',
       };
-      showToast(`Đã chọn vai trò cho tài khoản: ${roleNames[role]}`, 'safe');
+      showToast(`Đã lưu vai trò tài khoản: ${roleNames[role]}`, 'safe');
       return true;
-    } catch {
-      showToast('Mất kết nối máy chủ khi lưu vai trò.', 'default');
+    } catch (err) {
+      handleFsMutationError(err);
       return false;
     }
   };
@@ -1706,15 +1810,12 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast(
       appMode === 'demo'
         ? `Đã ghi nhận lúc ${nowStr} và báo cho Anh Bửu`
-        : `Đã ghi nhận hoàn thành lúc ${nowStr}`,
+        : `Đã ghi nhận hoàn thành lúc ${nowStr} · Đồng bộ Cloud Firestore`,
       'safe'
     );
 
-    if (user && appMode === 'real' && !Number.isNaN(Number(id))) {
-      void authedFetch(`/api/reminders/${id}/complete`, {
-        method: 'POST',
-        body: JSON.stringify({ completedAt: nowStr }),
-      });
+    if (isRealAuthed && userUid) {
+      void completeReminderFs(userUid, id, nowStr).catch(handleFsMutationError);
     }
   };
 
@@ -1734,12 +1835,18 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : slot
       )
     );
+    if (isRealAuthed && userUid) {
+      void updateMedicationSlotFs(userUid, sessionId, {
+        taken: nextTaken,
+        takenAt: nextTaken ? nowStr : '',
+      }).catch(handleFsMutationError);
+    }
     if (nextTaken) {
       bumpBadge(['family']);
       showToast(
         appMode === 'demo'
           ? `Đã xác nhận uống thuốc ${targetSlot.label} lúc ${nowStr} & báo cho Anh Bửu`
-          : `Đã xác nhận uống thuốc ${targetSlot.label} lúc ${nowStr}`,
+          : `Đã lưu uống thuốc ${targetSlot.label} lúc ${nowStr} lên Cloud Firestore`,
         'safe'
       );
     } else {
@@ -1761,15 +1868,25 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       shape: pill.shape,
       color: pill.color,
     };
+    const targetSlot = medicationSlots.find((s) => s.id === sessionId);
+    const nextPills = targetSlot ? [...targetSlot.pills, newPill] : [newPill];
     setMedicationSlots((prev) =>
       prev.map((slot) =>
-        slot.id === sessionId
-          ? { ...slot, pills: [...slot.pills, newPill] }
-          : slot
+        slot.id === sessionId ? { ...slot, pills: nextPills } : slot
       )
     );
+    if (isRealAuthed && userUid) {
+      void updateMedicationSlotFs(userUid, sessionId, { pills: nextPills }).catch(
+        handleFsMutationError
+      );
+    }
     bumpBadge(['senior']);
-    showToast('Đã cập nhật đơn thuốc lên Hộp Thuốc máy Ông Sơn', 'safe');
+    showToast(
+      appMode === 'demo'
+        ? 'Đã cập nhật đơn thuốc lên Hộp Thuốc máy Ông Sơn'
+        : 'Đã lưu đơn thuốc vào Hộp Thuốc trên Cloud Firestore',
+      'safe'
+    );
   };
 
   const updateMedicationPill = (
@@ -1777,44 +1894,58 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pillId: string,
     updates: Partial<Omit<MedicationPill, 'id'>>
   ) => {
+    const targetSlot = medicationSlots.find((s) => s.id === sessionId);
+    if (!targetSlot) return;
+    const nextPills = targetSlot.pills.map((p) =>
+      p.id === pillId
+        ? {
+            ...p,
+            ...updates,
+            name: updates.name !== undefined ? updates.name.trim() || p.name : p.name,
+            dosage:
+              updates.dosage !== undefined ? updates.dosage.trim() || p.dosage : p.dosage,
+            timingNote:
+              updates.timingNote !== undefined
+                ? updates.timingNote.trim() || p.timingNote
+                : p.timingNote,
+          }
+        : p
+    );
     setMedicationSlots((prev) =>
       prev.map((slot) =>
-        slot.id === sessionId
-          ? {
-              ...slot,
-              pills: slot.pills.map((p) =>
-                p.id === pillId
-                  ? {
-                      ...p,
-                      ...updates,
-                      name: updates.name !== undefined ? updates.name.trim() || p.name : p.name,
-                      dosage:
-                        updates.dosage !== undefined ? updates.dosage.trim() || p.dosage : p.dosage,
-                      timingNote:
-                        updates.timingNote !== undefined
-                          ? updates.timingNote.trim() || p.timingNote
-                          : p.timingNote,
-                    }
-                  : p
-              ),
-            }
-          : slot
+        slot.id === sessionId ? { ...slot, pills: nextPills } : slot
       )
     );
+    if (isRealAuthed && userUid) {
+      void updateMedicationSlotFs(userUid, sessionId, { pills: nextPills }).catch(
+        handleFsMutationError
+      );
+    }
     bumpBadge(['senior']);
-    showToast('Đã lưu thay đổi viên thuốc sang máy Ông Sơn', 'safe');
+    showToast(
+      appMode === 'demo'
+        ? 'Đã lưu thay đổi viên thuốc sang máy Ông Sơn'
+        : 'Đã đồng bộ thay đổi viên thuốc lên Cloud Firestore',
+      'safe'
+    );
   };
 
   const removeMedicationPill = (sessionId: MedicationSessionId, pillId: string) => {
+    const targetSlot = medicationSlots.find((s) => s.id === sessionId);
+    if (!targetSlot) return;
+    const nextPills = targetSlot.pills.filter((p) => p.id !== pillId);
     setMedicationSlots((prev) =>
       prev.map((slot) =>
-        slot.id === sessionId
-          ? { ...slot, pills: slot.pills.filter((p) => p.id !== pillId) }
-          : slot
+        slot.id === sessionId ? { ...slot, pills: nextPills } : slot
       )
     );
+    if (isRealAuthed && userUid) {
+      void updateMedicationSlotFs(userUid, sessionId, { pills: nextPills }).catch(
+        handleFsMutationError
+      );
+    }
     bumpBadge(['senior']);
-    showToast('Đã gỡ thuốc khỏi khay uống của Ông Sơn', 'default');
+    showToast('Đã gỡ thuốc khỏi khay uống', 'default');
   };
 
   const updateMedicationSlotTime = (sessionId: MedicationSessionId, time: string) => {
@@ -1823,10 +1954,19 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setMedicationSlots((prev) =>
       prev.map((slot) => (slot.id === sessionId ? { ...slot, time: cleanTime } : slot))
     );
+    if (isRealAuthed && userUid) {
+      void updateMedicationSlotFs(userUid, sessionId, { time: cleanTime }).catch(
+        handleFsMutationError
+      );
+    }
   };
 
   const updateSeniorSettings = (patch: Partial<SeniorDisplaySettings>) => {
-    setSeniorSettings((prev) => ({ ...prev, ...patch }));
+    const nextSettings: SeniorDisplaySettings = { ...seniorSettings, ...patch };
+    setSeniorSettings(nextSettings);
+    if (isRealAuthed && userUid) {
+      void updateSeniorSettingsFs(userUid, nextSettings).catch(handleFsMutationError);
+    }
   };
 
   const addReminder = (
@@ -1840,9 +1980,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!cleanTitle) return;
     const creatorName =
       appMode === 'demo' ? 'Anh Bửu' : userProfile.displayName || 'Gia đình';
-    const tempId = `rem-${Date.now()}`;
+    const newId = `rem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: Reminder = {
-      id: tempId,
+      id: newId,
       time: cleanTime,
       title: cleanTitle,
       note: note?.trim() || undefined,
@@ -1857,48 +1997,52 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast(
       appMode === 'demo'
         ? 'Đã thêm lịch nhắc lên máy Ông Sơn'
-        : 'Đã lưu lịch nhắc mới vào tài khoản',
+        : 'Đã lưu lịch nhắc mới lên Cloud Firestore',
       'safe'
     );
 
-    if (user && appMode === 'real') {
-      void authedFetch('/api/reminders', {
-        method: 'POST',
-        body: JSON.stringify({
-          time: cleanTime,
-          title: cleanTitle,
-          note: note?.trim() || undefined,
-          category,
-          addedBy: creatorName,
-        }),
-      })
-        .then((res) => (res && res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.id) {
-            setReminders((prev) =>
-              prev.map((r) => (r.id === tempId ? { ...r, id: data.id } : r))
-            );
-          }
-        })
-        .catch(() => {});
+    if (isRealAuthed && userUid) {
+      void createReminderFs(userUid, newItem).catch(handleFsMutationError);
     }
   };
 
-  const addLocketPost = (
-    imageUrl: string,
-    caption: string,
-    senderName: string,
-    senderRelation: string,
-    senderAvatar: string,
-    voice?: { audioUrl: string; durationSec: number }
+  const addLocketPost: AnNhienContextValue['addLocketPost'] = (
+    imageUrl,
+    caption,
+    senderName,
+    senderRelation,
+    senderAvatar,
+    voice,
+    target
   ) => {
     const cleanCaption =
-      caption.trim() || (voice ? `Lời nhắn thoại từ ${senderName}` : '');
-    if (!cleanCaption) return;
+      caption.trim() ||
+      (voice
+        ? `Lời nhắn thoại từ ${senderName}`
+        : imageUrl
+          ? `Khoảnh khắc mới từ ${senderName}`
+          : '');
+    if (!cleanCaption && !imageUrl) return;
+
+    const nowMs = Date.now();
     const createdAtLabel = `${getCurrentTimeHHMM()} hôm nay`;
-    const tempId = `locket-${Date.now()}`;
+    const newId = `locket_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+
+    const isTwoAccounts =
+      isRealAuthed &&
+      Boolean(userUid) &&
+      target?.mode === 'two_accounts' &&
+      Boolean(target.recipientUid) &&
+      target.recipientUid !== userUid;
+
+    const resolvedRecipientUid =
+      isTwoAccounts && target?.recipientUid ? target.recipientUid : (userUid ?? '');
+    const resolvedRecipientName = isTwoAccounts
+      ? target?.recipientName || 'Ông Bà'
+      : 'Máy Ông Bà (Chung tài khoản)';
+
     const newPost: LocketPost = {
-      id: tempId,
+      id: newId,
       imageUrl,
       caption: cleanCaption,
       senderName,
@@ -1908,44 +2052,63 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       voiceAudioUrl: voice?.audioUrl,
       voiceDurationSec: voice ? Math.max(1, Math.round(voice.durationSec)) : undefined,
       replies: [],
+      isLiveSync: isRealAuthed,
+      deliveryMode: isTwoAccounts ? 'two_accounts' : 'shared_account',
+      participantUids: isRealAuthed && userUid
+        ? isTwoAccounts
+          ? [userUid, resolvedRecipientUid]
+          : [userUid]
+        : undefined,
+      senderUid: userUid ?? undefined,
+      senderDeviceId: localDeviceIdRef.current,
+      recipientUid: resolvedRecipientUid || undefined,
+      recipientName: resolvedRecipientName,
+      seenByRecipientAtMs: 0,
+      seenByRecipientLabel: '',
+      createdAtMs: nowMs,
     };
+
+    if (isRealAuthed && userUid) {
+      // Optimistic prepend to liveLocketPosts for zero-lag sender feedback
+      setLiveLocketPosts((prev) => [newPost, ...prev]);
+      liveLocketWatermarkRef.current = Math.max(liveLocketWatermarkRef.current, nowMs);
+      bumpBadge(['senior']);
+      showToast(
+        isTwoAccounts
+          ? `Đang gửi ảnh Locket tức thì tới ${resolvedRecipientName}...`
+          : 'Đã đẩy ảnh Locket thời gian thực sang máy Ông Bà!',
+        'safe'
+      );
+
+      void publishLiveLocketPostFs({
+        id: newId,
+        deliveryMode: isTwoAccounts ? 'two_accounts' : 'shared_account',
+        senderUid: userUid,
+        senderName,
+        senderRelation,
+        senderAvatar,
+        recipientUid: resolvedRecipientUid,
+        recipientName: resolvedRecipientName,
+        imageUrl,
+        caption: cleanCaption,
+        voiceAudioUrl: voice?.audioUrl,
+        voiceDurationSec: voice?.durationSec,
+        createdAtLabel,
+        createdAtMs: nowMs,
+      }).catch(handleFsMutationError);
+      return;
+    }
+
+    // Demo mode
     setLocketPosts((prev) => [newPost, ...prev]);
+    setPendingDemoIncomingLocket(newPost);
     bumpBadge(['senior']);
     showToast(
       voice
-        ? appMode === 'demo'
-          ? `Đã gửi ảnh & voice của ${senderName} lên Locket Ông Sơn`
-          : `Đã gửi ảnh & voice của ${senderName} lên Locket gia đình`
-        : appMode === 'demo'
-          ? 'Đã gửi ảnh & lời nhắn tới Locket của Ông Sơn'
-          : 'Đã gửi ảnh & lời nhắn tới Locket gia đình',
+        ? `Đã gửi ảnh & voice của ${senderName} lên Locket Ông Sơn (chuyển sang giao diện Ông Bà để xem bật toàn màn hình)`
+        : 'Đã gửi ảnh & lời nhắn tới Locket Ông Sơn (chuyển sang Ông Bà để xem bật toàn màn hình)',
       'safe'
     );
-
-    if (isRealAuthed) {
-      void authedFetch('/api/locket', {
-        method: 'POST',
-        body: JSON.stringify({
-          imageUrl,
-          caption: cleanCaption,
-          senderName,
-          senderRelation,
-          senderAvatar,
-          createdAtLabel,
-          voiceAudioDataUrl: voice?.audioUrl ?? null,
-          voiceDurationSec: voice ? Math.max(1, Math.round(voice.durationSec)) : null,
-        }),
-      })
-        .then((res) => (res && res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.id) {
-            setLocketPosts((prev) =>
-              prev.map((p) => (p.id === tempId ? { ...p, id: data.id } : p))
-            );
-          }
-        })
-        .catch(() => {});
-    }
   };
 
   const addLocketVoiceReply: AnNhienContextValue['addLocketVoiceReply'] = ({
@@ -1962,7 +2125,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? userProfile.displayName
         : 'Ông Sơn';
     const newReply: LocketVoiceReply = {
-      id: `reply-${Date.now()}`,
+      id: `reply_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       locketPostId,
       senderName: resolvedSeniorSender,
       transcript: cleanTranscript,
@@ -1971,27 +2134,49 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: createdAtLabel,
     };
 
+    const liveTarget = liveLocketPosts.find((p) => p.id === locketPostId);
+    if (isRealAuthed && userUid && liveTarget) {
+      const nextReplies = [newReply, ...(liveTarget.replies ?? [])];
+      setLiveLocketPosts((prev) =>
+        prev.map((post) =>
+          post.id === locketPostId
+            ? {
+                ...post,
+                replies: nextReplies,
+                seenByRecipientAtMs: post.seenByRecipientAtMs || Date.now(),
+                seenByRecipientLabel: post.seenByRecipientLabel || getCurrentTimeHHMM(),
+              }
+            : post
+        )
+      );
+      bumpBadge(['family']);
+      showToast(`Đã gửi giọng nói trả lời của ${resolvedSeniorSender} về cho gia đình!`, 'safe');
+
+      void appendLiveLocketVoiceReplyFs(
+        locketPostId,
+        liveTarget.replies ?? [],
+        newReply,
+        true
+      ).catch(handleFsMutationError);
+      return;
+    }
+
+    const targetPost = locketPosts.find((p) => p.id === locketPostId);
+    const nextReplies = [newReply, ...(targetPost?.replies ?? [])];
+
     setLocketPosts((prev) =>
       prev.map((post) =>
-        post.id === locketPostId
-          ? { ...post, replies: [newReply, ...(post.replies ?? [])] }
-          : post
+        post.id === locketPostId ? { ...post, replies: nextReplies } : post
       )
     );
     bumpBadge(['family']);
     showToast(`Đã gửi lời nhắn thoại của ${resolvedSeniorSender} tới gia đình`, 'safe');
 
-    if (isRealAuthed) {
-      void authedFetch('/api/locket-replies', {
-        method: 'POST',
-        body: JSON.stringify({
-          locketPostId,
-          senderName: resolvedSeniorSender,
-          transcript: cleanTranscript,
-          durationSec: newReply.durationSec,
-          createdAtLabel,
-        }),
-      }).catch(() => {});
+    if (isRealAuthed && userUid) {
+      const firestoreReplies = nextReplies.map(({ audioUrl: _dropAudio, ...rest }) => rest);
+      void updateLocketRepliesFs(userUid, locketPostId, firestoreReplies).catch(
+        handleFsMutationError
+      );
     }
   };
 
@@ -2034,17 +2219,16 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       'safe'
     );
 
-    if (isRealAuthed && !Number.isNaN(Number(reportId))) {
-      void authedFetch(`/api/reports/${reportId}/review`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          familyRating: rating,
-          familyThankYou: thankYou.trim() || undefined,
-          familyRatingReason: cleanReason,
-          preferredRebook,
-          preferredCompanionId: resolvedCompanionId,
-        }),
-      }).catch(() => {});
+    if (isRealAuthed && userUid) {
+      void reviewShiftReportFs({
+        uid: userUid,
+        reportId,
+        rating,
+        thankYou: thankYou.trim(),
+        ratingReason: cleanReason,
+        preferredRebook,
+        preferredCompanionId: resolvedCompanionId,
+      }).catch(handleFsMutationError);
     }
   };
 
@@ -2077,55 +2261,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: false, error: 'Không tìm thấy đánh giá tương ứng.' };
       }
 
-      if (isRealAuthed && !Number.isNaN(Number(reportId))) {
-        try {
-          const res = await authedFetch('/api/rating-disputes', {
-            method: 'POST',
-            body: JSON.stringify({
-              reportId,
-              ctvExplanation: cleanExplanation,
-              additionalEvidenceTypes: cleanEvidenceTypes,
-              additionalEvidenceNote: cleanEvidenceNote,
-              evidencePhotoUrl: cleanPhotoUrl,
-              evidencePhotoCaption: cleanPhotoCaption,
-            }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể gửi yêu cầu xem xét lại đánh giá.',
-            };
-          }
-          if (data.dispute) {
-            setRatingDisputes((prev) => [data.dispute, ...prev]);
-          }
-          setReports((prev) =>
-            prev.map((rep) =>
-              rep.id === reportId
-                ? {
-                    ...rep,
-                    ratingShieldStatus: 'under_review',
-                    originalFamilyRating: rep.originalFamilyRating ?? rep.familyRating,
-                  }
-                : rep
-            )
-          );
-          bumpBadge(['admin']);
-          showToast(
-            'Đã gửi yêu cầu Xem xét lại · Trạng thái: Đang chờ Admin xác minh!',
-            'safe'
-          );
-          return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi gửi khiếu nại đánh giá.' };
-        }
-      }
-
-      // Demo mode: auto-attach objective shift evidence + CTV additional evidence
       const matchingShift = shifts.find((s) => s.id === targetReport.shiftId);
       const newDispute: RatingDispute = {
-        id: `dispute-${Date.now()}`,
+        id: `dispute-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         reportId: targetReport.id,
         shiftId: targetReport.shiftId,
         companionId: targetReport.companionId || 'ctv-minh-anh',
@@ -2157,6 +2295,21 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         createdAtLabel: `Hôm nay · ${getCurrentTimeHHMM()}`,
       };
 
+      if (isRealAuthed && userUid) {
+        try {
+          await createRatingDisputeFs(userUid, newDispute);
+          bumpBadge(['admin']);
+          showToast(
+            'Đã gửi yêu cầu Xem xét lại lên Cloud Firestore · Đang chờ Admin xác minh!',
+            'safe'
+          );
+          return { ok: true };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
+        }
+      }
+
       setRatingDisputes((prev) => [newDispute, ...prev]);
       setReports((prev) =>
         prev.map((rep) =>
@@ -2176,7 +2329,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true };
     },
-    [reports, shifts, isRealAuthed, authedFetch, bumpBadge, showToast]
+    [reports, shifts, isRealAuthed, userUid, bumpBadge, showToast, handleFsMutationError]
   );
 
   const triggerDisputeTwoWayRecheck: AnNhienContextValue['triggerDisputeTwoWayRecheck'] =
@@ -2186,29 +2339,15 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
           adminNote?.trim() ||
           'Admin đã đối chiếu bằng chứng GPS & báo cáo ca, mời Gia đình và CTV kiểm tra xác nhận lại 1 lần nữa trước khi chốt điểm.';
 
-        if (isRealAuthed && !Number.isNaN(Number(disputeId))) {
+        if (isRealAuthed) {
           try {
-            const res = await authedFetch(`/api/rating-disputes/${disputeId}/recheck`, {
-              method: 'POST',
-              body: JSON.stringify({ adminNote: defaultPrompt }),
-            });
-            const data = await res?.json().catch(() => ({}));
-            if (!res || !res.ok) {
-              return {
-                ok: false,
-                error: data?.error || 'Không thể mở bước xác minh lại 2 chiều.',
-              };
-            }
-            if (data.dispute) {
-              setRatingDisputes((prev) =>
-                prev.map((d) => (d.id === disputeId ? data.dispute : d))
-              );
-            }
+            await triggerDisputeRecheckFs(disputeId, defaultPrompt);
             bumpBadge(['family', 'volunteer']);
             showToast('Đã gửi yêu cầu xác minh lại 2 chiều tới Gia đình & CTV!', 'safe');
             return { ok: true };
-          } catch {
-            return { ok: false, error: 'Mất kết nối máy chủ.' };
+          } catch (err) {
+            handleFsMutationError(err);
+            return { ok: false, error: formatFriendlyFirestoreError(err).message };
           }
         }
 
@@ -2235,32 +2374,25 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         showToast('Đã gửi thẻ xác minh lại tới Gia đình và CTV!', 'safe');
         return { ok: true };
       },
-      [isRealAuthed, authedFetch, bumpBadge, showToast]
+      [isRealAuthed, bumpBadge, showToast, handleFsMutationError]
     );
 
   const submitFamilyRecheck: AnNhienContextValue['submitFamilyRecheck'] = useCallback(
     async ({ disputeId, decision, proposedRating, note }) => {
-      if (isRealAuthed && !Number.isNaN(Number(disputeId))) {
+      const resolvedNote =
+        note?.trim() ||
+        (decision === 'adjusted_mistake'
+          ? 'Gia đình đã xem lại bằng chứng ca, đúng là hôm đó trời mưa lớn nên hiểu lầm. Xin điều chỉnh lại sao cho bạn CTV.'
+          : 'Gia đình giữ nguyên phản hồi ban đầu sau khi xem lại.');
+
+      if (isRealAuthed) {
         try {
-          const res = await authedFetch(
-            `/api/rating-disputes/${disputeId}/family-recheck`,
-            {
-              method: 'POST',
-              body: JSON.stringify({ decision, proposedRating, note }),
-            }
-          );
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể gửi phản hồi xác minh gia đình.',
-            };
-          }
-          if (data.dispute) {
-            setRatingDisputes((prev) =>
-              prev.map((d) => (d.id === disputeId ? data.dispute : d))
-            );
-          }
+          await submitFamilyRecheckFs({
+            disputeId,
+            decision,
+            proposedRating: decision === 'adjusted_mistake' ? (proposedRating ?? 5) : 0,
+            note: resolvedNote,
+          });
           bumpBadge(['admin', 'volunteer']);
           showToast(
             decision === 'adjusted_mistake'
@@ -2269,8 +2401,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
             'safe'
           );
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -2284,11 +2417,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   decision === 'adjusted_mistake'
                     ? proposedRating ?? 5
                     : d.originalRating,
-                familyRecheckNote:
-                  note?.trim() ||
-                  (decision === 'adjusted_mistake'
-                    ? 'Gia đình đã xem lại bằng chứng ca, đúng là hôm đó trời mưa lớn nên hiểu lầm. Xin điều chỉnh lại sao cho bạn CTV.'
-                    : 'Gia đình giữ nguyên phản hồi ban đầu sau khi xem lại.'),
+                familyRecheckNote: resolvedNote,
               }
             : d
         )
@@ -2302,7 +2431,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, bumpBadge, showToast]
+    [isRealAuthed, bumpBadge, showToast, handleFsMutationError]
   );
 
   const submitCtvRecheck: AnNhienContextValue['submitCtvRecheck'] = useCallback(
@@ -2311,32 +2440,15 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         note.trim() ||
         'Em đã kiểm tra lại giờ Check-in GPS và báo cáo buổi hôm đó, xác nhận thông tin hoàn toàn trung thực.';
 
-      if (isRealAuthed && !Number.isNaN(Number(disputeId))) {
+      if (isRealAuthed) {
         try {
-          const res = await authedFetch(
-            `/api/rating-disputes/${disputeId}/ctv-recheck`,
-            {
-              method: 'POST',
-              body: JSON.stringify({ note: cleanNote }),
-            }
-          );
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể gửi xác nhận lại từ CTV.',
-            };
-          }
-          if (data.dispute) {
-            setRatingDisputes((prev) =>
-              prev.map((d) => (d.id === disputeId ? data.dispute : d))
-            );
-          }
+          await submitCtvRecheckFs(disputeId, cleanNote);
           bumpBadge(['admin']);
           showToast('Đã gửi xác nhận lần cuối của CTV tới Admin!', 'safe');
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -2355,7 +2467,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast('Đã gửi xác nhận lần cuối của CTV tới Admin!', 'safe');
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, bumpBadge, showToast]
+    [isRealAuthed, bumpBadge, showToast, handleFsMutationError]
   );
 
   const resolveRatingDisputeByAdmin: AnNhienContextValue['resolveRatingDisputeByAdmin'] =
@@ -2380,31 +2492,21 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : decision === 'adjusted'
               ? `Admin đã xác minh lại 2 chiều cùng Gia đình và CTV, cập nhật điểm công bằng thành ${resolvedStars} sao.`
               : 'Admin đã rà soát kỹ 2 chiều, giữ nguyên đánh giá kèm góp ý riêng tư mang tính xây dựng cho CTV.');
+        const resolvedAtLabel = `Hôm nay · ${getCurrentTimeHHMM()}`;
 
-        if (isRealAuthed && !Number.isNaN(Number(disputeId))) {
+        if (isRealAuthed) {
           try {
-            const res = await authedFetch(`/api/rating-disputes/${disputeId}/resolve`, {
-              method: 'POST',
-              body: JSON.stringify({
-                decision,
-                finalRating: resolvedStars,
-                adminNote: defaultNote,
-              }),
+            await resolveRatingDisputeFs({
+              disputeId,
+              reportId: target.reportId,
+              decision,
+              finalRating: resolvedStars,
+              adminNote: defaultNote,
+              resolvedAtLabel,
             });
-            const data = await res?.json().catch(() => ({}));
-            if (!res || !res.ok) {
-              return {
-                ok: false,
-                error: data?.error || 'Không thể chốt kết quả rà soát.',
-              };
-            }
-            if (data.dispute) {
-              setRatingDisputes((prev) =>
-                prev.map((d) => (d.id === disputeId ? data.dispute : d))
-              );
-            }
-          } catch {
-            return { ok: false, error: 'Mất kết nối máy chủ.' };
+          } catch (err) {
+            handleFsMutationError(err);
+            return { ok: false, error: formatFriendlyFirestoreError(err).message };
           }
         } else {
           setRatingDisputes((prev) =>
@@ -2415,24 +2517,24 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
                     status: decision,
                     finalRating: resolvedStars,
                     adminNote: defaultNote,
-                    resolvedAtLabel: `Hôm nay · ${getCurrentTimeHHMM()}`,
+                    resolvedAtLabel,
                   }
                 : d
             )
           );
+          setReports((prev) =>
+            prev.map((rep) =>
+              rep.id === target.reportId
+                ? {
+                    ...rep,
+                    ratingShieldStatus: decision,
+                    ...(decision === 'adjusted' ? { familyRating: resolvedStars } : {}),
+                  }
+                : rep
+            )
+          );
         }
 
-        setReports((prev) =>
-          prev.map((rep) =>
-            rep.id === target.reportId
-              ? {
-                  ...rep,
-                  ratingShieldStatus: decision,
-                  ...(decision === 'adjusted' ? { familyRating: resolvedStars } : {}),
-                }
-              : rep
-          )
-        );
         bumpBadge(['volunteer', 'family']);
         showToast(
           decision === 'restored'
@@ -2444,16 +2546,13 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         return { ok: true };
       },
-      [ratingDisputes, isRealAuthed, authedFetch, bumpBadge, showToast]
+      [ratingDisputes, isRealAuthed, bumpBadge, showToast, handleFsMutationError]
     );
 
   const persistSleepTracker = (nextState: SleepTrackerState) => {
     setSleepTracker(nextState);
-    if (user && appMode === 'real') {
-      void authedFetch('/api/sleep', {
-        method: 'POST',
-        body: JSON.stringify({ sleepTracker: nextState }),
-      }).catch(() => {});
+    if (isRealAuthed && userUid) {
+      void updateSleepTrackerFs(userUid, nextState).catch(handleFsMutationError);
     }
   };
 
@@ -2608,7 +2707,11 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!res.ok) {
         throw new Error(data.error || 'Không thể tạo tóm tắt tuần lúc này.');
       }
-      setWeeklySummary(data as WeeklySummaryData);
+      const nextSummary = data as WeeklySummaryData;
+      setWeeklySummary(nextSummary);
+      if (isRealAuthed && userUid) {
+        void updateWeeklySummaryFs(userUid, nextSummary).catch(handleFsMutationError);
+      }
       showToast('Đã cập nhật Tóm tắt tuần bằng AI', 'safe');
     } catch (err: unknown) {
       setWeeklySummaryError(
@@ -2750,37 +2853,13 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       'safe'
     );
 
-    if (isRealAuthed) {
-      void authedFetch('/api/shifts', {
-        method: 'POST',
-        body: JSON.stringify(newShift),
-      })
-        .then((res) => (res && res.ok ? res.json() : null))
-        .then((data) => {
-          const persistedShiftId = data?.id ? String(data.id) : tempShiftId;
-          if (data?.id) {
-            setShifts((prev) =>
-              prev.map((s) => (s.id === tempShiftId ? { ...s, id: persistedShiftId } : s))
-            );
-            setActiveShiftId((curr) => (curr === tempShiftId ? persistedShiftId : curr));
-          }
-          return authedFetch('/api/payments', {
-            method: 'POST',
-            body: JSON.stringify({
-              ...newPayment,
-              shiftId: persistedShiftId,
-            }),
-          });
-        })
-        .then((res) => (res && res.ok ? res.json() : null))
-        .then((payData) => {
-          if (payData?.id) {
-            setPayments((prev) =>
-              prev.map((p) => (p.id === tempPaymentId ? { ...p, id: String(payData.id) } : p))
-            );
-          }
-        })
-        .catch(() => {});
+    if (isRealAuthed && userUid) {
+      const nextUsed = isFreeQuota
+        ? Math.min(PRICING_CONFIG.weeklyFreeSeniorHours, weeklyFreeHoursUsed + durationHours)
+        : undefined;
+      void bookShiftAndPaymentFs(userUid, newShift, newPayment, nextUsed).catch(
+        handleFsMutationError
+      );
     }
 
     return newPayment;
@@ -2806,33 +2885,21 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     bumpBadge(['family', 'senior']);
     showToast(`Đã đối soát thành công giao dịch ${target.paymentCode}`, 'safe');
 
-    if (isRealAuthed && !Number.isNaN(Number(paymentId))) {
-      void authedFetch(`/api/payments/${paymentId}/verify`, {
-        method: 'PATCH',
-        body: JSON.stringify({ verifiedAt }),
-      }).catch(() => {});
+    if (isRealAuthed) {
+      void verifyPaymentAndShiftFs(paymentId, target.shiftId, verifiedAt).catch(
+        handleFsMutationError
+      );
     }
   };
 
   const refreshVolunteerWallet = async (): Promise<boolean> => {
-    if (!isRealAuthed) {
-      showToast('Số dư ví đã được cập nhật mới nhất', 'safe');
-      return true;
-    }
-    try {
-      const res = await authedFetch('/api/wallet/summary', { method: 'GET' });
-      if (!res || !res.ok) {
-        return false;
-      }
-      const data = await res.json();
-      if (Array.isArray(data?.payouts)) {
-        setPayouts(data.payouts);
-      }
-      showToast('Đã đồng bộ số dư & lịch sử giao dịch từ cổng thanh toán', 'safe');
-      return true;
-    } catch {
-      return false;
-    }
+    showToast(
+      isRealAuthed
+        ? 'Số dư ví & lịch sử rút tiền đang đồng bộ thời gian thực trên Cloud Firestore'
+        : 'Số dư ví đã được cập nhật mới nhất',
+      'safe'
+    );
+    return true;
   };
 
   const requestVolunteerPayout: AnNhienContextValue['requestVolunteerPayout'] = async ({
@@ -2885,47 +2952,22 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt,
     };
 
-    if (isRealAuthed) {
+    if (isRealAuthed && userUid) {
       try {
-        const res = await authedFetch('/api/payouts', {
-          method: 'POST',
-          body: JSON.stringify(newPayout),
-        });
-        if (!res) {
-          const err = 'Phiên đăng nhập chưa sẵn sàng. Vui lòng thử lại.';
-          showToast(err, 'default');
-          return { ok: false, error: err };
-        }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const err =
-            typeof data?.error === 'string'
-              ? data.error
-              : 'Không thể gửi lệnh rút tiền tới cổng thanh toán.';
-          showToast(err, 'default');
-          return { ok: false, error: err };
-        }
-
-        const confirmedPayout: PayoutRequest = {
-          ...newPayout,
-          id: data?.id ? String(data.id) : tempId,
-          referenceCode: data?.referenceCode ? String(data.referenceCode) : localRefCode,
-        };
-        setPayouts((prev) => [confirmedPayout, ...prev]);
+        await createPayoutRequestFs(userUid, newPayout);
         bumpBadge(['admin']);
         showToast(
-          `Đã gửi lệnh rút ${cleanAmount.toLocaleString('vi-VN')}đ (${confirmedPayout.referenceCode})`,
+          `Đã gửi lệnh rút ${cleanAmount.toLocaleString('vi-VN')}đ (${localRefCode}) lên Cloud Firestore`,
           'safe'
         );
         return {
           ok: true,
-          payoutId: confirmedPayout.id,
-          referenceCode: confirmedPayout.referenceCode,
+          payoutId: tempId,
+          referenceCode: localRefCode,
         };
-      } catch {
-        const err = 'Mất kết nối tới API thanh toán. Vui lòng thử lại.';
-        showToast(err, 'default');
-        return { ok: false, error: err };
+      } catch (err) {
+        handleFsMutationError(err);
+        return { ok: false, error: formatFriendlyFirestoreError(err).message };
       }
     }
 
@@ -2956,6 +2998,27 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? note?.trim() || 'Thông tin tài khoản cần kiểm tra lại — đã hoàn số dư vào ví.'
         : undefined;
 
+    if (isRealAuthed) {
+      void processPayoutRequestFs({
+        payoutId,
+        decision,
+        referenceCode,
+        note: cleanNote,
+        processedAtLabel: processedAt,
+      })
+        .then(() => {
+          bumpBadge(['volunteer']);
+          showToast(
+            decision === 'paid'
+              ? `Đã chi trả ${target.amount.toLocaleString('vi-VN')}đ cho ${target.companionName} (${referenceCode})`
+              : `Đã hoàn ${target.amount.toLocaleString('vi-VN')}đ về số dư khả dụng của CTV`,
+            decision === 'paid' ? 'safe' : 'default'
+          );
+        })
+        .catch(handleFsMutationError);
+      return;
+    }
+
     setPayouts((prev) =>
       prev.map((p) =>
         p.id === payoutId
@@ -2976,18 +3039,6 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : `Đã hoàn ${target.amount.toLocaleString('vi-VN')}đ về số dư khả dụng của CTV`,
       decision === 'paid' ? 'safe' : 'default'
     );
-
-    if (isRealAuthed && !Number.isNaN(Number(payoutId))) {
-      void authedFetch(`/api/payouts/${payoutId}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          status: decision,
-          referenceCode,
-          note: cleanNote,
-          processedAt,
-        }),
-      }).catch(() => {});
-    }
   };
 
   const acceptShift = (shiftId: string): boolean => {
@@ -3002,11 +3053,8 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     bumpBadge(['admin']);
     showToast('Đã xác nhận quy định & nhận ca đồng hành thành công', 'safe');
 
-    if (isRealAuthed && !Number.isNaN(Number(shiftId))) {
-      void authedFetch(`/api/shifts/${shiftId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'upcoming', volunteerPolicyAccepted: true }),
-      });
+    if (isRealAuthed) {
+      void acceptShiftFs(shiftId).catch(handleFsMutationError);
     }
     return true;
   };
@@ -3038,22 +3086,8 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       'safe'
     );
 
-    if (isRealAuthed && !Number.isNaN(Number(shiftId))) {
-      void authedFetch(`/api/shifts/${shiftId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          status: 'checked_in',
-          checkedInAt: nowStr,
-          ...(gps
-            ? {
-                checkinLat: gps.lat,
-                checkinLng: gps.lng,
-                checkinAccuracyM: gps.accuracyM,
-                checkinDistanceM: gps.distanceM,
-              }
-            : {}),
-        }),
-      });
+    if (isRealAuthed) {
+      void checkInShiftFs(shiftId, nowStr, gps).catch(handleFsMutationError);
     }
   };
 
@@ -3064,11 +3098,8 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
     showToast(`Đã ghi nhận Check-out lúc ${nowStr}. Hãy gửi báo cáo cuối buổi!`, 'default');
 
-    if (isRealAuthed && !Number.isNaN(Number(shiftId))) {
-      void authedFetch(`/api/shifts/${shiftId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ checkedOutAt: nowStr }),
-      });
+    if (isRealAuthed) {
+      void checkOutShiftFs(shiftId, nowStr).catch(handleFsMutationError);
     }
   };
 
@@ -3083,7 +3114,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nowStr = getCurrentTimeHHMM();
     const hoursEarned = shift.durationHours || 2;
     const newTotalHours = volunteer.totalHours + hoursEarned;
-    const tempId = `rep-${Date.now()}`;
+    const tempId = `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const newReport: ShiftReport = {
       id: tempId,
@@ -3151,36 +3182,16 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     showToast(toastMsg, 'safe');
 
-    if (isRealAuthed) {
-      void authedFetch('/api/reports', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...newReport,
-          newTotalHours,
-          shiftType: shift.shiftType ?? 'paid',
-        }),
-      })
-        .then((res) => (res && res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.id) {
-            setReports((prev) =>
-              prev.map((r) => (r.id === tempId ? { ...r, id: data.id } : r))
-            );
-          }
-          if (typeof data?.weeklyCommunityHours === 'number') {
-            setWeeklyCommunityHours(data.weeklyCommunityHours);
-          }
-          if (typeof data?.settledCompensation === 'number') {
-            setShifts((prev) =>
-              prev.map((s) =>
-                s.id === shiftId
-                  ? { ...s, compensation: data.settledCompensation }
-                  : s
-              )
-            );
-          }
-        })
-        .catch(() => {});
+    if (isRealAuthed && userUid) {
+      void submitShiftReportFs({
+        uid: userUid,
+        report: newReport,
+        checkedOutAt: shift.checkedOutAt ?? nowStr,
+        settledCompensation,
+        settledPlatformCommission: creditedPaidHours > 0 ? settledPlatformCommission : undefined,
+        newTotalHours,
+        nextWeeklyCommunityHours,
+      }).catch(handleFsMutationError);
     }
   };
 
@@ -3199,11 +3210,13 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast('Đã gửi tín hiệu hỗ trợ kín đáo tới tổng đài An Niên', 'sos');
     }
 
-    if (isRealAuthed) {
-      void authedFetch('/api/emergency', {
-        method: 'POST',
-        body: JSON.stringify({ active: true, triggeredAt: nowStr, triggeredBy: by }),
-      });
+    if (isRealAuthed && userUid) {
+      void updateEmergencyFs(userUid, {
+        active: true,
+        triggeredBy: by,
+        discreet,
+        triggeredAtLabel: nowStr,
+      }).catch(handleFsMutationError);
     }
   };
 
@@ -3211,11 +3224,8 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setEmergency({ active: false });
     showToast('Đã hủy báo động khẩn cấp — Mọi người đã an toàn', 'safe');
 
-    if (isRealAuthed) {
-      void authedFetch('/api/emergency', {
-        method: 'POST',
-        body: JSON.stringify({ active: false }),
-      });
+    if (isRealAuthed && userUid) {
+      void updateEmergencyFs(userUid, { active: false }).catch(handleFsMutationError);
     }
   };
 
@@ -3235,6 +3245,10 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setChatMessages(nextHistory);
     setChatLoading(true);
 
+    if (isRealAuthed && userUid) {
+      void saveChatMessageFs(userUid, userMsg).catch(handleFsMutationError);
+    }
+
     try {
       const token = await getIdToken();
       const res = await fetch('/api/ai/chat', {
@@ -3246,7 +3260,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         body: JSON.stringify({
           message: trimmed,
           history: chatMessages
-            .filter((m) => m.id !== 'welcome-1')
+            .filter((m) => m.id !== 'welcome-1' && m.id !== 'welcome-real-1')
             .map((m) => ({ sender: m.sender, content: m.content })),
           roleContext: activeRole,
           useMapsGrounding: Boolean(options?.useMapsGrounding),
@@ -3269,6 +3283,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : undefined,
       };
       setChatMessages((prev) => [...prev, modelMsg]);
+      if (isRealAuthed && userUid) {
+        void saveChatMessageFs(userUid, modelMsg).catch(handleFsMutationError);
+      }
     } catch (error: unknown) {
       const errMsg =
         error instanceof Error
@@ -3288,7 +3305,10 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const clearChatHistory = () => {
-    setChatMessages([DEFAULT_WELCOME_CHAT]);
+    setChatMessages([appMode === 'real' ? REAL_WELCOME_CHAT : DEFAULT_WELCOME_CHAT]);
+    if (isRealAuthed && userUid) {
+      void clearChatMessagesFs(userUid).catch(handleFsMutationError);
+    }
   };
 
   // ---------------------------------------------------------------------------
@@ -3320,29 +3340,20 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       }
 
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch('/api/profile/phone', {
-            method: 'PUT',
-            body: JSON.stringify({ phoneNumber: normalized ?? '' }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể lưu số điện thoại lúc này.',
-            };
-          }
-          setMyPhoneNumber(data.phoneNumber ?? null);
+          await updatePhoneNumberFs(userUid, normalized ?? '');
+          setMyPhoneNumber(normalized);
           showToast(
-            data.phoneNumber
-              ? `Đã lưu SĐT ${formatPhoneDisplay(data.phoneNumber)} để người thân dễ tìm thấy`
+            normalized
+              ? `Đã lưu riêng tư SĐT ${formatPhoneDisplay(normalized)} trong hồ sơ của bạn`
               : 'Đã xóa số điện thoại khỏi hồ sơ',
             'safe'
           );
-          return { ok: true, phoneNumber: data.phoneNumber ?? null };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi lưu số điện thoại.' };
+          return { ok: true, phoneNumber: normalized };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -3356,7 +3367,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true, phoneNumber: normalized };
     },
-    [isRealAuthed, authedFetch, showToast]
+    [isRealAuthed, userUid, showToast, handleFsMutationError]
   );
 
   const rotateMyInviteCode = useCallback(async (): Promise<{
@@ -3364,23 +3375,19 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     inviteCode?: string;
     error?: string;
   }> => {
-    if (isRealAuthed) {
+    if (isRealAuthed && userUid) {
       try {
-        const res = await authedFetch('/api/friends/invite-code/rotate', {
-          method: 'POST',
+        const nextCode = await rotateInviteCodeFs(userUid, myInviteCode, {
+          displayName: userProfile.displayName || 'Người dùng An Niên',
+          photoUrl: userProfile.photoUrl || '',
+          role: accountRole ?? activeRole,
         });
-        const data = await res?.json().catch(() => ({}));
-        if (!res || !res.ok || !data?.inviteCode) {
-          return {
-            ok: false,
-            error: data?.error || 'Không thể đổi mã mời mới lúc này.',
-          };
-        }
-        setMyInviteCode(data.inviteCode);
-        showToast(`Đã tạo mã mời mới ${data.inviteCode} · Mã cũ đã hết hiệu lực`, 'safe');
-        return { ok: true, inviteCode: data.inviteCode };
-      } catch {
-        return { ok: false, error: 'Mất kết nối máy chủ khi đổi mã mời.' };
+        setMyInviteCode(nextCode);
+        showToast(`Đã tạo mã mời mới ${nextCode} · Mã cũ đã hết hiệu lực`, 'safe');
+        return { ok: true, inviteCode: nextCode };
+      } catch (err) {
+        handleFsMutationError(err);
+        return { ok: false, error: formatFriendlyFirestoreError(err).message };
       }
     }
 
@@ -3393,25 +3400,26 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setMyInviteCode(nextCode);
     showToast(`Đã tạo mã mời mới ${nextCode} · Mã cũ đã vô hiệu hóa`, 'safe');
     return { ok: true, inviteCode: nextCode };
-  }, [isRealAuthed, authedFetch, showToast]);
+  }, [
+    isRealAuthed,
+    userUid,
+    myInviteCode,
+    userProfile.displayName,
+    userProfile.photoUrl,
+    accountRole,
+    activeRole,
+    showToast,
+    handleFsMutationError,
+  ]);
 
   const updateConnectionPrivacyMode = useCallback(
     async (mode: ConnectionPrivacyMode): Promise<{ ok: boolean; error?: string }> => {
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch('/api/friends/privacy-mode', {
-            method: 'PATCH',
-            body: JSON.stringify({ mode }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể cập nhật mức riêng tư kết bạn.',
-            };
-          }
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi lưu riêng tư.' };
+          await updateConnectionPrivacyModeFs(userUid, mode);
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
       setConnectionPrivacyMode(mode);
@@ -3428,7 +3436,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast(msg, 'safe');
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, showToast]
+    [isRealAuthed, userUid, showToast, handleFsMutationError]
   );
 
   const lookupInviteCodeUser = useCallback(
@@ -3453,26 +3461,12 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       }
 
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch('/api/friends/lookup-invite', {
-            method: 'POST',
-            body: JSON.stringify({ inviteCode: cleaned }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể tra cứu mã mời lúc này.',
-            };
-          }
-          return {
-            ok: true,
-            status: data.status,
-            user: data.user,
-          };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi tra cứu mã mời.' };
+          return await lookupInviteCodeFs(userUid, cleaned, getDemoConnectionStatus);
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -3502,7 +3496,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       };
     },
-    [isRealAuthed, authedFetch, myInviteCode, getDemoConnectionStatus]
+    [isRealAuthed, userUid, myInviteCode, getDemoConnectionStatus, handleFsMutationError]
   );
 
   const lookupPhoneUser = useCallback(
@@ -3523,23 +3517,11 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       if (isRealAuthed) {
-        try {
-          const res = await authedFetch('/api/friends/lookup-phone', {
-            method: 'POST',
-            body: JSON.stringify({ phoneNumber: normalized }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể tra cứu số điện thoại.' };
-          }
-          return {
-            ok: true,
-            status: data.status,
-            user: data.user,
-          };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi tra cứu số điện thoại.' };
-        }
+        return {
+          ok: false,
+          error:
+            'Để bảo vệ tuyệt đối quyền riêng tư số điện thoại trên Cloud Firestore, hãy kết nối người thân bằng Mã mời An Niên (AN-...) hoặc mã QR.',
+        };
       }
 
       // Demo mode lookup (honors privacyMode: invite_qr_only / family_verified_only hides from stranger phone search)
@@ -3569,7 +3551,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       };
     },
-    [isRealAuthed, authedFetch, myPhoneNumber, getDemoConnectionStatus]
+    [isRealAuthed, myPhoneNumber, getDemoConnectionStatus]
   );
 
   const matchPhoneContacts = useCallback(
@@ -3600,46 +3582,12 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       if (isRealAuthed) {
-        try {
-          const res = await authedFetch('/api/friends/match-contacts', {
-            method: 'POST',
-            body: JSON.stringify({
-              phones: uniqueContacts.map((c) => c.normalizedPhone),
-            }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              items: [],
-              error: data?.error || 'Không thể đối chiếu danh bạ lúc này.',
-            };
-          }
-          const matchedList: PhoneLookupUser[] = Array.isArray(data.matches)
-            ? data.matches
-            : [];
-          const byPhone = new Map<string, PhoneLookupUser>(
-            matchedList.map((u) => [u.normalizedPhone, u])
-          );
-          const items: ContactMatchItem[] = uniqueContacts.map((c) => {
-            const appUser = byPhone.get(c.normalizedPhone);
-            return {
-              contactName: c.name,
-              normalizedPhone: c.normalizedPhone,
-              formattedPhone: c.phone,
-              isOnApp: Boolean(appUser),
-              appUser,
-            };
-          });
-          items.sort((a, b) => Number(b.isOnApp) - Number(a.isOnApp));
-          return { ok: true, items };
-        } catch {
-          return {
-            ok: false,
-            items: [],
-            error: 'Mất kết nối máy chủ khi đối chiếu danh bạ.',
-          };
-        }
+        return {
+          ok: false,
+          items: [],
+          error:
+            'Để bảo mật số điện thoại người dùng trên Cloud Firestore, hãy chia sẻ Mã mời An Niên (AN-...) hoặc mã QR để kết nối trực tiếp với người thân.',
+        };
       }
 
       // Demo mode matching (respects privacyMode)
@@ -3685,7 +3633,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       items.sort((a, b) => Number(b.isOnApp) - Number(a.isOnApp));
       return { ok: true, items };
     },
-    [isRealAuthed, authedFetch, myPhoneNumber, getDemoConnectionStatus]
+    [isRealAuthed, myPhoneNumber, getDemoConnectionStatus]
   );
 
   const sendFriendRequest = useCallback(
@@ -3700,38 +3648,37 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const safeRelation = relationLabel.trim().slice(0, 40) || 'Người thân';
       const safeGreeting = options?.introGreeting?.trim().slice(0, 180) || '';
       const channel: FriendConnectionChannel =
-        options?.connectionChannel ?? 'phone_greeting';
+        options?.connectionChannel ?? 'invite_code';
 
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
+        const existingFriend = friends.find((f) => f.peerUid === targetUser.uid);
+        if (existingFriend) {
+          return { ok: false, error: 'Hai bạn đã kết nối trên An Niên rồi.' };
+        }
+        const existingOutgoing = outgoingRequests.find((f) => f.peerUid === targetUser.uid);
+        if (existingOutgoing) {
+          return { ok: false, error: 'Bạn đã gửi lời mời cho người này rồi.' };
+        }
         try {
-          const res = await authedFetch('/api/friends/request', {
-            method: 'POST',
-            body: JSON.stringify({
-              targetUid: targetUser.uid,
-              relationLabel: safeRelation,
-              introGreeting: safeGreeting,
-              connectionChannel: channel,
-            }),
+          await sendFriendRequestFs({
+            requesterUid: userUid,
+            requesterName: userProfile.displayName || 'Thành viên An Niên',
+            requesterAvatar: userProfile.photoUrl || '',
+            requesterRole: accountRole ?? activeRole,
+            targetUser,
+            relationLabel: safeRelation,
+            introGreeting: safeGreeting,
+            connectionChannel: channel,
+            createdAtLabel: `Hôm nay · ${getCurrentTimeHHMM()}`,
           });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể gửi lời mời kết bạn.',
-            };
-          }
-          if (data.overview) {
-            applyConnectionsOverview(data.overview);
-          }
           showToast(
-            data.autoAccepted
-              ? `Đã trở thành bạn bè An Niên với ${targetUser.displayName}`
-              : `Đã gửi lời mời kết bạn kèm lời chào tới ${targetUser.displayName}`,
+            `Đã gửi lời mời kết nối tới ${targetUser.displayName} qua Cloud Firestore`,
             'safe'
           );
-          return { ok: true, autoAccepted: Boolean(data.autoAccepted) };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi gửi lời mời.' };
+          return { ok: true };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -3786,12 +3733,16 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [
       isRealAuthed,
-      authedFetch,
-      applyConnectionsOverview,
+      userUid,
+      userProfile.displayName,
+      userProfile.photoUrl,
+      accountRole,
+      activeRole,
       friends,
       incomingRequests,
       outgoingRequests,
       showToast,
+      handleFsMutationError,
     ]
   );
 
@@ -3802,20 +3753,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ): Promise<{ ok: boolean; error?: string }> => {
       if (isRealAuthed) {
         try {
-          const res = await authedFetch(`/api/friends/${connectionId}/respond`, {
-            method: 'POST',
-            body: JSON.stringify({ action }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể cập nhật trạng thái kết nối.',
-            };
-          }
-          if (data.overview) {
-            applyConnectionsOverview(data.overview);
-          }
+          await respondFriendConnectionFs(connectionId, action);
           const msgMap = {
             accept: 'Đã chấp nhận lời mời kết bạn An Niên',
             decline: 'Đã từ chối lời mời kết bạn',
@@ -3824,8 +3762,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
           showToast(msgMap[action], action === 'accept' ? 'safe' : 'default');
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi cập nhật kết nối.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -3865,11 +3804,11 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast('Đã hủy kết nối bạn bè', 'default');
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, applyConnectionsOverview, incomingRequests, showToast]
+    [isRealAuthed, incomingRequests, showToast, handleFsMutationError]
   );
 
   // ---------------------------------------------------------------------------
-  // Safe Same-Age Peer Connections Actions (Real Cloud SQL + Demo Mode)
+  // Safe Same-Age Peer Connections Actions (Cloud Firestore + Demo Mode)
   // ---------------------------------------------------------------------------
   const updatePeerPrivacy = useCallback(
     async (patch: {
@@ -3878,36 +3817,8 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       peerHobbies?: string[];
       rotateQrCode?: boolean;
     }): Promise<boolean> => {
-      if (isRealAuthed) {
-        try {
-          const res = await authedFetch('/api/peers/privacy', {
-            method: 'PATCH',
-            body: JSON.stringify(patch),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            showToast(data?.error || 'Không thể cập nhật cài đặt riêng tư.', 'default');
-            return false;
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
-          showToast(
-            patch.rotateQrCode
-              ? 'Đã tạo mã QR gặp mặt mới an toàn'
-              : patch.hideFromStrangerSearch === true
-                ? 'Đã bật chế độ Ẩn tìm kiếm lạ'
-                : 'Đã cập nhật cài đặt riêng tư',
-            'safe'
-          );
-          return true;
-        } catch {
-          showToast('Mất kết nối máy chủ khi cập nhật riêng tư.', 'default');
-          return false;
-        }
-      }
-
-      // Demo mode
-      setPeerPrivacy((prev) => ({
-        ...prev,
+      const nextPrivacy: PeerPrivacyProfile = {
+        ...peerPrivacy,
         ...(typeof patch.hideFromStrangerSearch === 'boolean'
           ? { hideFromStrangerSearch: patch.hideFromStrangerSearch }
           : {}),
@@ -3915,10 +3826,30 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ? { peerArea: patch.peerArea.trim() }
           : {}),
         ...(Array.isArray(patch.peerHobbies) ? { peerHobbies: patch.peerHobbies } : {}),
-        ...(patch.rotateQrCode
-          ? { qrPairCode: `AN-${Math.floor(1000 + Math.random() * 9000)}` }
-          : {}),
-      }));
+        ...(patch.rotateQrCode ? { qrPairCode: generatePeerQrCode() } : {}),
+      };
+
+      if (isRealAuthed && userUid) {
+        try {
+          await updatePeerPrivacyFs(userUid, nextPrivacy);
+          setPeerPrivacy(nextPrivacy);
+          showToast(
+            patch.rotateQrCode
+              ? 'Đã tạo mã QR gặp mặt mới an toàn'
+              : patch.hideFromStrangerSearch === true
+                ? 'Đã bật chế độ Ẩn tìm kiếm lạ'
+                : 'Đã cập nhật cài đặt riêng tư lên Cloud Firestore',
+            'safe'
+          );
+          return true;
+        } catch (err) {
+          handleFsMutationError(err);
+          return false;
+        }
+      }
+
+      // Demo mode
+      setPeerPrivacy(nextPrivacy);
       showToast(
         patch.rotateQrCode
           ? 'Đã tạo mã QR gặp mặt mới'
@@ -3929,7 +3860,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return true;
     },
-    [isRealAuthed, authedFetch, applySafePeerOverview, showToast]
+    [isRealAuthed, userUid, peerPrivacy, showToast, handleFsMutationError]
   );
 
   const pairPeerByQr = useCallback(
@@ -3937,32 +3868,27 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       qrCode: string
     ): Promise<{ ok: boolean; friendName?: string; error?: string }> => {
       const cleaned = qrCode.trim().toUpperCase().replace(/^ANNIEN:QR:/i, '');
-      if (!/^AN-[A-Z0-9]{4,8}$/.test(cleaned)) {
+      if (!/^AN-[A-Z0-9-]{4,14}$/.test(cleaned)) {
         return {
           ok: false,
           error: 'Mã QR gặp mặt chưa đúng định dạng (ví dụ: AN-6904).',
         };
       }
 
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch('/api/peers/pair-qr', {
-            method: 'POST',
-            body: JSON.stringify({ qrCode: cleaned }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể ghép bạn bằng mã QR.' };
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
+          const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
+          const res = await pairPeerByQrFs(userUid, cleaned, `${nowStr} · Quét QR gặp mặt trực tiếp`);
+          if (!res.ok) return res;
           bumpBadge(['family']);
           showToast(
-            `Đã kết bạn đồng niên với ${data.friendName} · Đã báo an toàn cho Con cháu`,
+            `Đã kết bạn đồng niên với ${res.friendName} · Đã lưu lên Cloud Firestore`,
             'safe'
           );
-          return { ok: true, friendName: data.friendName };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi quét mã QR.' };
+          return res;
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -4030,12 +3956,12 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [
       isRealAuthed,
-      authedFetch,
-      applySafePeerOverview,
+      userUid,
       peerPrivacy.qrPairCode,
       peerDirectory,
       peerFriends,
       showToast,
+      handleFsMutationError,
     ]
   );
 
@@ -4062,34 +3988,29 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const isVoice = options?.isVoice !== false;
       const durationSec = Math.max(1, Math.min(60, options?.voiceDurationSec ?? 4));
+      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
 
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch(`/api/peers/${peerFriendId}/messages`, {
-            method: 'POST',
-            body: JSON.stringify({
-              senderName: 'Ông Mai Thái Sơn',
-              textContent: cleanText,
-              isVoice,
-              voiceDurationSec: durationSec,
-            }),
+          await sendPeerGreetingFs({
+            uid: userUid,
+            peerFriendId,
+            senderName: userProfile.displayName || 'Ông Bà',
+            textContent: cleanText,
+            isVoice,
+            voiceDurationSec: durationSec,
+            audioUrl: options?.audioUrl,
+            createdAtLabel: nowStr,
           });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể gửi lời chào thoại.' };
-          }
-          if (data.overview) {
-            applySafePeerOverview(data.overview);
-          }
           showToast(`Đã gửi lời chào tới ${targetFriend.name}`, 'safe');
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi gửi lời chào.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
       // Demo mode
-      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
       setPeerMessages((prev) => [
         ...prev,
         {
@@ -4114,7 +4035,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast(`Đã gửi lời chào thoại tới ${targetFriend.name}`, 'safe');
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, applySafePeerOverview, peerFriends, showToast]
+    [isRealAuthed, userUid, userProfile.displayName, peerFriends, showToast, handleFsMutationError]
   );
 
   const suggestPeerToSenior = useCallback(
@@ -4125,76 +4046,56 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (peer.verificationStatus === 'blocked') {
         return { ok: false, error: 'Không thể gợi ý tài khoản đã bị chặn.' };
       }
+      if (peerFriends.some((pf) => pf.peerId === peer.peerId)) {
+        return { ok: false, error: `${peer.name} đã có trong danh sách Bạn đồng niên.` };
+      }
+      if (peerSuggestions.some((ps) => ps.peerId === peer.peerId && ps.status === 'pending')) {
+        return { ok: false, error: `Bạn đã gửi gợi ý ${peer.name} rồi.` };
+      }
 
-      if (isRealAuthed) {
+      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
+      const newSug: PeerSuggestion = {
+        id: `ps-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        peerId: peer.peerId,
+        name: peer.name,
+        age: peer.age,
+        area: peer.area,
+        hobbies: peer.hobbies,
+        suggestedByName: appMode === 'demo' ? 'Anh Bửu (Con trai)' : userProfile.displayName || 'Gia đình',
+        note:
+          note.trim() ||
+          `Bố ơi, con đã xác minh ${peer.name} (${peer.clubLabel}), bố kết bạn trò chuyện cho vui nhé!`,
+        status: 'pending',
+        createdAtLabel: nowStr,
+      };
+
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch('/api/peers/suggestions', {
-            method: 'POST',
-            body: JSON.stringify({
-              peerId: peer.peerId,
-              name: peer.name,
-              age: peer.age,
-              area: peer.area,
-              hobbies: peer.hobbies,
-              suggestedByName: 'Anh Bửu (Con trai)',
-              note:
-                note.trim() ||
-                `Bố ơi, con đã xác minh ${peer.name} (${peer.clubLabel}), bố bấm kết bạn nhé!`,
-            }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể gửi gợi ý bạn đồng niên.' };
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
+          await createPeerSuggestionFs(userUid, newSug);
           bumpBadge(['senior']);
-          showToast(`Đã gửi gợi ý ${peer.name} sang máy của Ông Sơn`, 'safe');
+          showToast(`Đã gửi gợi ý ${peer.name} lên Cloud Firestore`, 'safe');
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi gửi gợi ý.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
       // Demo mode
-      if (peerFriends.some((pf) => pf.peerId === peer.peerId)) {
-        return { ok: false, error: `${peer.name} đã là bạn đồng niên của Ông Sơn rồi.` };
-      }
-      if (
-        peerSuggestions.some(
-          (ps) => ps.peerId === peer.peerId && ps.status === 'pending'
-        )
-      ) {
-        return { ok: false, error: `Bạn đã gửi gợi ý ${peer.name} rồi.` };
-      }
-      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
-      setPeerSuggestions((prev) => [
-        {
-          id: `ps-${Date.now()}`,
-          peerId: peer.peerId,
-          name: peer.name,
-          age: peer.age,
-          area: peer.area,
-          hobbies: peer.hobbies,
-          suggestedByName: 'Anh Bửu (Con trai)',
-          note:
-            note.trim() ||
-            `Bố ơi, con đã xác minh ${peer.name} (${peer.clubLabel}), bố kết bạn trò chuyện cho vui nhé!`,
-          status: 'pending',
-          createdAtLabel: nowStr,
-        },
-        ...prev,
-      ]);
+      setPeerSuggestions((prev) => [newSug, ...prev]);
       bumpBadge(['senior']);
       showToast(`Đã gửi gợi ý ${peer.name} sang máy của Ông Sơn`, 'safe');
       return { ok: true };
     },
     [
       isRealAuthed,
-      authedFetch,
-      applySafePeerOverview,
+      userUid,
+      appMode,
+      userProfile.displayName,
       peerFriends,
       peerSuggestions,
       showToast,
+      handleFsMutationError,
     ]
   );
 
@@ -4203,17 +4104,18 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       suggestionId: string,
       action: 'accept' | 'dismiss'
     ): Promise<{ ok: boolean; error?: string }> => {
-      if (isRealAuthed) {
+      const target = peerSuggestions.find((s) => s.id === suggestionId);
+      if (!target) return { ok: false, error: 'Không tìm thấy gợi ý.' };
+
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch(`/api/peers/suggestions/${suggestionId}/respond`, {
-            method: 'POST',
-            body: JSON.stringify({ action }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể xử lý gợi ý.' };
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
+          const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
+          await respondPeerSuggestionFs(
+            userUid,
+            target,
+            action,
+            `${nowStr} · Gợi ý từ ${target.suggestedByName}`
+          );
           showToast(
             action === 'accept'
               ? 'Đã kết bạn đồng niên từ gợi ý của người thân'
@@ -4221,14 +4123,13 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
             action === 'accept' ? 'safe' : 'default'
           );
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi xử lý gợi ý.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
       // Demo mode
-      const target = peerSuggestions.find((s) => s.id === suggestionId);
-      if (!target) return { ok: false, error: 'Không tìm thấy gợi ý.' };
       setPeerSuggestions((prev) =>
         prev.map((s) =>
           s.id === suggestionId
@@ -4280,14 +4181,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true };
     },
-    [
-      isRealAuthed,
-      authedFetch,
-      applySafePeerOverview,
-      peerSuggestions,
-      peerFriends,
-      showToast,
-    ]
+    [isRealAuthed, userUid, peerSuggestions, peerFriends, showToast, handleFsMutationError]
   );
 
   const reviewPeerFriendByFamily = useCallback(
@@ -4295,29 +4189,19 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       peerFriendId: string,
       decision: 'family_verified' | 'blocked'
     ): Promise<{ ok: boolean; error?: string }> => {
-      if (isRealAuthed) {
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch(`/api/peers/${peerFriendId}/family-review`, {
-            method: 'POST',
-            body: JSON.stringify({ decision }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return {
-              ok: false,
-              error: data?.error || 'Không thể cập nhật trạng thái bảo vệ.',
-            };
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
+          await reviewPeerFriendFs(userUid, peerFriendId, decision);
           showToast(
             decision === 'family_verified'
-              ? 'Đã xác nhận bạn đồng niên an toàn cho Ông Sơn'
-              : 'Đã chặn kết nối này từ xa để bảo vệ Ông Sơn',
+              ? 'Đã xác nhận bạn đồng niên an toàn trên Cloud Firestore'
+              : 'Đã chặn kết nối này từ xa để bảo vệ an toàn',
             decision === 'family_verified' ? 'safe' : 'default'
           );
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
@@ -4341,7 +4225,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, applySafePeerOverview, showToast]
+    [isRealAuthed, userUid, showToast, handleFsMutationError]
   );
 
   const reportSuspiciousPeer = useCallback(
@@ -4355,54 +4239,47 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       blockImmediately?: boolean;
     }): Promise<{ ok: boolean; error?: string }> => {
       const reporterName =
-        params.reportedByRole === 'senior'
-          ? 'Ông Mai Thái Sơn (Người cao tuổi)'
-          : 'Anh Bửu (Gia đình Ông Sơn)';
+        appMode === 'demo'
+          ? params.reportedByRole === 'senior'
+            ? 'Ông Mai Thái Sơn (Người cao tuổi)'
+            : 'Anh Bửu (Gia đình Ông Sơn)'
+          : userProfile.displayName || 'Thành viên An Niên';
 
-      if (isRealAuthed) {
+      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
+      const newReport: SafetyReport = {
+        id: `sr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        targetPeerId: params.targetPeerId,
+        targetName: params.targetName,
+        targetArea: params.targetArea || 'TP.HCM',
+        reportedByRole: params.reportedByRole,
+        reportedByName: reporterName,
+        reason: params.reason,
+        details: params.details?.trim() || params.reason,
+        status: 'open',
+        createdAtLabel: nowStr,
+      };
+
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch('/api/safety-reports', {
-            method: 'POST',
-            body: JSON.stringify({
-              ...params,
-              reportedByName: reporterName,
-              details: params.details?.trim() || params.reason,
-              blockImmediately: params.blockImmediately !== false,
-            }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể gửi báo cáo bất thường.' };
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
+          const matchingFriend =
+            params.blockImmediately !== false
+              ? peerFriends.find((pf) => pf.peerId === params.targetPeerId)
+              : undefined;
+          await createSafetyReportFs(userUid, newReport, matchingFriend?.id);
           bumpBadge(['admin', 'family']);
           showToast(
-            `Đã chặn tạm thời ${params.targetName} và gửi báo cáo khẩn lên Admin`,
+            `Đã chặn tạm thời ${params.targetName} và gửi báo cáo khẩn lên Cloud Firestore`,
             'sos'
           );
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ khi gửi báo cáo.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
       // Demo mode
-      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
-      setSafetyReports((prev) => [
-        {
-          id: `sr-${Date.now()}`,
-          targetPeerId: params.targetPeerId,
-          targetName: params.targetName,
-          targetArea: params.targetArea || 'TP.HCM',
-          reportedByRole: params.reportedByRole,
-          reportedByName: reporterName,
-          reason: params.reason,
-          details: params.details?.trim() || params.reason,
-          status: 'open',
-          createdAtLabel: nowStr,
-        },
-        ...prev,
-      ]);
+      setSafetyReports((prev) => [newReport, ...prev]);
       if (params.blockImmediately !== false) {
         setPeerFriends((prev) =>
           prev.map((pf) =>
@@ -4419,7 +4296,15 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, applySafePeerOverview, showToast]
+    [
+      isRealAuthed,
+      userUid,
+      appMode,
+      userProfile.displayName,
+      peerFriends,
+      showToast,
+      handleFsMutationError,
+    ]
   );
 
   const resolveSafetyReportByAdmin = useCallback(
@@ -4428,18 +4313,23 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       decision: 'blocked' | 'dismissed',
       adminNote?: string
     ): Promise<{ ok: boolean; error?: string }> => {
-      if (isRealAuthed) {
+      const targetReport = safetyReports.find((r) => r.id === reportId);
+      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
+      const resolvedNote =
+        adminNote?.trim() ||
+        (decision === 'blocked'
+          ? 'Admin đã chặn vĩnh viễn tài khoản và ngắt kết nối toàn hệ thống.'
+          : 'Admin đã rà soát và đánh dấu an toàn.');
+
+      if (isRealAuthed && userUid) {
         try {
-          const res = await authedFetch(`/api/admin/safety-reports/${reportId}/resolve`, {
-            method: 'POST',
-            body: JSON.stringify({ decision, adminNote }),
+          await resolveSafetyReportFs({
+            uid: userUid,
+            reportId,
+            decision,
+            adminNote: resolvedNote,
+            resolvedAtLabel: nowStr,
           });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể xử lý báo cáo.' };
-          }
-          if (data.overview) applySafePeerOverview(data.overview);
-          const targetReport = safetyReports.find((r) => r.id === reportId);
           if (targetReport && decision === 'blocked') {
             setPeerDirectory((prev) =>
               prev.map((d) =>
@@ -4456,25 +4346,20 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
             'safe'
           );
           return { ok: true };
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ.' };
+        } catch (err) {
+          handleFsMutationError(err);
+          return { ok: false, error: formatFriendlyFirestoreError(err).message };
         }
       }
 
       // Demo mode
-      const targetReport = safetyReports.find((r) => r.id === reportId);
-      const nowStr = `Hôm nay · ${getCurrentTimeHHMM()}`;
       setSafetyReports((prev) =>
         prev.map((r) =>
           r.id === reportId
             ? {
                 ...r,
                 status: decision,
-                adminNote:
-                  adminNote?.trim() ||
-                  (decision === 'blocked'
-                    ? 'Admin đã chặn vĩnh viễn tài khoản và ngắt kết nối toàn hệ thống.'
-                    : 'Admin đã rà soát và đánh dấu an toàn.'),
+                adminNote: resolvedNote,
                 resolvedAtLabel: nowStr,
               }
             : r
@@ -4504,7 +4389,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, applySafePeerOverview, safetyReports, showToast]
+    [isRealAuthed, userUid, safetyReports, showToast, handleFsMutationError]
   );
 
   const updatePeerVerificationByAdmin = useCallback(
@@ -4512,19 +4397,25 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       peerId: string,
       status: PeerVerificationStatus
     ): Promise<{ ok: boolean; error?: string }> => {
-      if (isRealAuthed) {
-        try {
-          const res = await authedFetch(`/api/admin/peer-verification/${peerId}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status }),
-          });
-          const data = await res?.json().catch(() => ({}));
-          if (!res || !res.ok) {
-            return { ok: false, error: data?.error || 'Không thể đổi trạng thái xác minh.' };
+      if (isRealAuthed && !isVerifiedAdmin) {
+        const msg = 'Chỉ tài khoản Quản trị được xác minh mới có thể đổi trạng thái xác minh.';
+        showToast(msg, 'sos');
+        return { ok: false, error: msg };
+      }
+
+      if (isRealAuthed && userUid) {
+        const matchingFriend = peerFriends.find((pf) => pf.peerId === peerId);
+        if (matchingFriend) {
+          try {
+            await reviewPeerFriendFs(
+              userUid,
+              matchingFriend.id,
+              status === 'blocked' ? 'blocked' : 'family_verified'
+            );
+          } catch (err) {
+            handleFsMutationError(err);
+            return { ok: false, error: formatFriendlyFirestoreError(err).message };
           }
-          if (data.overview) applySafePeerOverview(data.overview);
-        } catch {
-          return { ok: false, error: 'Mất kết nối máy chủ.' };
         }
       }
 
@@ -4554,25 +4445,34 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast(labelMap[status], status === 'blocked' ? 'sos' : 'safe');
       return { ok: true };
     },
-    [isRealAuthed, authedFetch, applySafePeerOverview, showToast]
+    [isRealAuthed, isVerifiedAdmin, userUid, peerFriends, showToast, handleFsMutationError]
   );
 
+  const seedRealAccountWithSampleData = useCallback(async (): Promise<boolean> => {
+    if (!isRealAuthed || !user) return false;
+    try {
+      await resetOrSeedWorkspaceFs(user, 'starter_sample');
+      setStarterMode('starter_sample');
+      showToast('Đã nạp bộ dữ liệu khởi đầu mẫu lên Cloud Firestore', 'safe');
+      return true;
+    } catch (err) {
+      handleFsMutationError(err);
+      return false;
+    }
+  }, [isRealAuthed, user, showToast, handleFsMutationError]);
+
   const resetDemo = () => {
-    if (isRealAuthed && userUid) {
-      try {
-        window.localStorage.removeItem(`${REAL_PREFS_PREFIX}${userUid}`);
-      } catch {
-        // ignore
-      }
-      resetStateToEmptyReal(userUid);
-      void authedFetch('/api/reset', { method: 'POST' })
-        .then((res) => (res && res.ok ? res.json() : null))
-        .then((data) => {
-          if (data) applyCloudStatePayload(data, false);
-          return refreshSafePeers();
+    if (isRealAuthed && user) {
+      resetStateToEmptyReal();
+      void resetOrSeedWorkspaceFs(user, 'blank')
+        .then(() => {
+          setStarterMode('blank');
+          showToast(
+            'Đã xóa sạch dữ liệu tài khoản trên Cloud Firestore về trạng thái trống',
+            'default'
+          );
         })
-        .catch(() => {});
-      showToast('Đã xóa sạch dữ liệu tài khoản về trạng thái trống ban đầu', 'default');
+        .catch(handleFsMutationError);
       return;
     }
 
@@ -4667,9 +4567,13 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         toggleViewLayout,
         accountRole,
         cloudStateLoaded,
-        adminUnlocked: true,
+        isVerifiedAdmin,
+        starterMode,
+        firestoreError,
+        adminUnlocked: isVerifiedAdmin || appMode === 'demo',
         unlockAdminWithToken,
         selectAccountRole,
+        seedRealAccountWithSampleData,
         accountSheetOpen,
         setAccountSheetOpen,
         connectionsSheetOpen,
@@ -4681,7 +4585,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         userProfile,
         updateUserProfile,
         resetUserProfileToGoogle,
-        locketPosts,
+        locketPosts: mergedLocketPosts,
         reminders,
         companions: liveCompanions,
         shifts,
@@ -4721,6 +4625,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         chatLoading,
         sendChatMessage,
         clearChatHistory,
+        directConversations,
+        unreadDirectChatCount,
+        markDirectConversationSeen,
         completeReminder,
         addReminder,
         medicationSlots,
@@ -4731,6 +4638,9 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateMedicationSlotTime,
         seniorSettings,
         updateSeniorSettings,
+        incomingLiveLocket,
+        dismissIncomingLiveLocket,
+        openLiveLocketShowcase,
         addLocketPost,
         addLocketVoiceReply,
         reviewShiftReport,

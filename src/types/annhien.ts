@@ -12,6 +12,15 @@ export interface LocketVoiceReply {
   createdAt: string;
 }
 
+export type LiveLocketDeliveryMode = 'shared_account' | 'two_accounts';
+
+export interface LocketRecipientTarget {
+  mode: LiveLocketDeliveryMode;
+  recipientUid?: string;
+  recipientName?: string;
+  recipientAvatar?: string;
+}
+
 export interface LocketPost {
   id: string;
   imageUrl: string;
@@ -23,6 +32,17 @@ export interface LocketPost {
   voiceAudioUrl?: string;
   voiceDurationSec?: number;
   replies?: LocketVoiceReply[];
+  // Real-time high-speed Locket metadata (optional for legacy/demo posts)
+  isLiveSync?: boolean;
+  deliveryMode?: LiveLocketDeliveryMode;
+  participantUids?: string[];
+  senderUid?: string;
+  senderDeviceId?: string;
+  recipientUid?: string;
+  recipientName?: string;
+  seenByRecipientAtMs?: number;
+  seenByRecipientLabel?: string;
+  createdAtMs?: number;
 }
 
 export type ReminderCategory = 'medicine' | 'activity' | 'meal';
@@ -466,4 +486,82 @@ export interface UserProfileState {
   isCustomPhoto: boolean;
   isSignedIn: boolean;
 }
+
+export type DirectConversationKind = 'shared_account' | 'two_accounts';
+export type DirectMessageType = 'text' | 'voice' | 'image';
+
+export interface DirectConversation {
+  id: string;
+  kind: DirectConversationKind;
+  ownerId: string;
+  participantUids: string[];
+  title: string;
+  participantAUid: string;
+  participantAName: string;
+  participantAAvatar: string;
+  participantARole: UserRole;
+  participantBUid: string;
+  participantBName: string;
+  participantBAvatar: string;
+  participantBRole: UserRole | '';
+  lastMessageText: string;
+  lastMessageType: DirectMessageType | '';
+  lastMessageSenderUid: string;
+  lastMessageSenderPersona: UserRole | '';
+  lastMessageSenderName: string;
+  lastMessageAtLabel: string;
+  lastMessageAtMs: number;
+}
+
+export interface DirectMessage {
+  id: string;
+  conversationId: string;
+  participantUids: string[];
+  senderUid: string;
+  senderPersona: UserRole;
+  senderName: string;
+  senderAvatar: string;
+  senderDeviceId: string;
+  messageType: DirectMessageType;
+  textContent: string;
+  imageUrl: string;
+  audioUrl: string;
+  voiceDurationSec: number;
+  createdAtLabel: string;
+  createdAtMs: number;
+  pending?: boolean;
+}
+
+export interface DirectPresence {
+  id: string;
+  conversationId: string;
+  participantUids: string[];
+  uid: string;
+  persona: UserRole;
+  displayName: string;
+  deviceId: string;
+  online: boolean;
+  lastSeenMs: number;
+  lastReadMessageId: string;
+  lastReadAtMs: number;
+}
+
+export interface GoogleContactEntry {
+  resourceName: string;
+  displayName: string;
+  emails: string[];
+  phones: string[];
+  photoUrl: string;
+}
+
+export interface MatchedGoogleContact extends GoogleContactEntry {
+  matchedUser?: {
+    uid: string;
+    displayName: string;
+    photoUrl: string;
+    role: UserRole;
+    matchedVia: 'email' | 'phone';
+  };
+}
+
 

@@ -1,0 +1,1700 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'dangne1211@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isRoleValue(val) {
+      return val is string && val in ['senior', 'family', 'volunteer', 'admin'];
+    }
+
+    function isNonAdminRole(val) {
+      return val is string && val in ['senior', 'family', 'volunteer'];
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStringList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    function isMapList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is map);
+    }
+
+    function userExistsOrCreated(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) ||
+        existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function shiftExistsOrCreated(shiftId) {
+      return exists(/databases/$(database)/documents/shifts/$(shiftId)) ||
+        existsAfter(/databases/$(database)/documents/shifts/$(shiftId));
+    }
+
+    function reportExistsOrCreated(reportId) {
+      return exists(/databases/$(database)/documents/shiftReports/$(reportId)) ||
+        existsAfter(/databases/$(database)/documents/shiftReports/$(reportId));
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2: Standalone Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidSeniorSettings(s) {
+      return s is map &&
+        s.keys().hasAll(['fontScale', 'themeMode', 'voiceSpeed']) &&
+        s.keys().hasOnly(['fontScale', 'themeMode', 'voiceSpeed']) &&
+        s.fontScale in ['normal', 'large', 'xlarge'] &&
+        s.themeMode in ['warm', 'contrast', 'night'] &&
+        s.voiceSpeed in ['slow', 'normal', 'fast'];
+    }
+
+    function isValidPeerPrivacy(p) {
+      return p is map &&
+        p.keys().hasAll(['hideFromStrangerSearch', 'verificationStatus', 'peerArea', 'peerHobbies', 'qrPairCode']) &&
+        p.keys().hasOnly(['hideFromStrangerSearch', 'verificationStatus', 'peerArea', 'peerHobbies', 'qrPairCode']) &&
+        p.hideFromStrangerSearch is bool &&
+        p.verificationStatus in ['verified', 'pending', 'blocked'] &&
+        isBoundedString(p.peerArea, 0, 80) &&
+        isStringList(p.peerHobbies, 10) &&
+        isBoundedString(p.qrPairCode, 0, 32);
+    }
+
+    function isValidSleepTracker(st) {
+      return st is map &&
+        st.keys().hasAll(['isSleeping', 'sleepStartedAt', 'goalHours', 'history']) &&
+        st.keys().hasOnly(['isSleeping', 'sleepStartedAt', 'goalHours', 'history']) &&
+        st.isSleeping is bool &&
+        (st.sleepStartedAt == null || isBoundedString(st.sleepStartedAt, 0, 32)) &&
+        st.goalHours is number && st.goalHours >= 4 && st.goalHours <= 12 &&
+        isMapList(st.history, 14);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'photoUrl', 'accountRole', 'phoneNumber',
+          'inviteCode', 'connectionPrivacyMode', 'seniorSettings', 'peerPrivacy',
+          'sleepTracker', 'weeklyFreeHoursUsed', 'weeklyCommunityHours',
+          'volunteerHours', 'preferredCompanionId', 'starterMode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoUrl', 'accountRole', 'phoneNumber',
+          'inviteCode', 'connectionPrivacyMode', 'seniorSettings', 'peerPrivacy',
+          'sleepTracker', 'weeklyFreeHoursUsed', 'weeklyCommunityHours',
+          'volunteerHours', 'preferredCompanionId', 'weeklySummary', 'starterMode',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        isBoundedString(data.email, 0, 160) &&
+        (isAdmin() || data.email == '' || data.email == request.auth.token.email) &&
+        isBoundedString(data.displayName, 1, 60) &&
+        isBoundedString(data.photoUrl, 0, 450000) &&
+        isRoleValue(data.accountRole) &&
+        (isNonAdminRole(data.accountRole) || isAdmin()) &&
+        isBoundedString(data.phoneNumber, 0, 20) &&
+        isBoundedString(data.inviteCode, 0, 24) &&
+        data.inviteCode.matches('^(|[A-Z0-9\\-]{4,24})$') &&
+        data.connectionPrivacyMode in ['balanced_greeting', 'invite_qr_only', 'family_verified_only'] &&
+        isValidSeniorSettings(data.seniorSettings) &&
+        isValidPeerPrivacy(data.peerPrivacy) &&
+        isValidSleepTracker(data.sleepTracker) &&
+        data.weeklyFreeHoursUsed is number && data.weeklyFreeHoursUsed >= 0 && data.weeklyFreeHoursUsed <= 100 &&
+        data.weeklyCommunityHours is number && data.weeklyCommunityHours >= 0 && data.weeklyCommunityHours <= 100 &&
+        data.volunteerHours is number && data.volunteerHours >= 0 && data.volunteerHours <= 50000 &&
+        isBoundedString(data.preferredCompanionId, 0, 64) &&
+        (!('weeklySummary' in data) || data.weeklySummary == null || data.weeklySummary is map) &&
+        data.starterMode in ['blank', 'starter_sample'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoUrl', 'role', 'inviteCode', 'peerArea', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'inviteCode', 'peerArea', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        isBoundedString(data.displayName, 1, 60) &&
+        isBoundedString(data.photoUrl, 0, 450000) &&
+        isRoleValue(data.role) &&
+        (isNonAdminRole(data.role) || isAdmin()) &&
+        isBoundedString(data.inviteCode, 0, 24) &&
+        data.inviteCode.matches('^(|[A-Z0-9\\-]{4,24})$') &&
+        isBoundedString(data.peerArea, 0, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInviteCode(data, code) {
+      return data.keys().hasAll(['code', 'ownerId', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'ownerId', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt']) &&
+        data.code == code &&
+        isBoundedString(data.code, 4, 24) &&
+        data.code.matches('^[A-Z0-9\\-]+$') &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.displayName, 1, 60) &&
+        isBoundedString(data.photoUrl, 0, 450000) &&
+        isRoleValue(data.role) &&
+        (isNonAdminRole(data.role) || isAdmin()) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMedicationSlot(data, sessionId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'label', 'time', 'taken', 'takenAt', 'pills', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'label', 'time', 'taken', 'takenAt', 'pills', 'createdAt', 'updatedAt']) &&
+        data.id == sessionId &&
+        data.id in ['morning', 'noon', 'afternoon', 'evening'] &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.label, 1, 40) &&
+        isBoundedString(data.time, 1, 16) &&
+        data.taken is bool &&
+        isBoundedString(data.takenAt, 0, 32) &&
+        isMapList(data.pills, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(data, reminderId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'time', 'title', 'category', 'completed', 'completedAt', 'note', 'addedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'time', 'title', 'category', 'completed', 'completedAt', 'note', 'addedBy', 'createdAt', 'updatedAt']) &&
+        data.id == reminderId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.time, 1, 16) &&
+        isBoundedString(data.title, 1, 120) &&
+        data.category in ['medicine', 'activity', 'meal'] &&
+        data.completed is bool &&
+        isBoundedString(data.completedAt, 0, 32) &&
+        isBoundedString(data.note, 0, 300) &&
+        isBoundedString(data.addedBy, 0, 60) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLocketPost(data, postId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'imageUrl', 'caption', 'senderName', 'senderRelation',
+          'senderAvatar', 'createdAtLabel', 'voiceAudioUrl', 'voiceDurationSec',
+          'replies', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'imageUrl', 'caption', 'senderName', 'senderRelation',
+          'senderAvatar', 'createdAtLabel', 'voiceAudioUrl', 'voiceDurationSec',
+          'replies', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == postId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.imageUrl, 0, 450000) &&
+        isBoundedString(data.caption, 0, 300) &&
+        isBoundedString(data.senderName, 1, 60) &&
+        isBoundedString(data.senderRelation, 0, 40) &&
+        isBoundedString(data.senderAvatar, 0, 450000) &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        isBoundedString(data.voiceAudioUrl, 0, 450000) &&
+        data.voiceDurationSec is number && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 300 &&
+        isMapList(data.replies, 30) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, messageId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'sender', 'content', 'groundingLinks', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'sender', 'content', 'groundingLinks', 'createdAt', 'updatedAt']) &&
+        data.id == messageId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.sender in ['user', 'model'] &&
+        isBoundedString(data.content, 1, 4000) &&
+        isMapList(data.groundingLinks, 10) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPeerFriend(data, peerDocId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'peerId', 'name', 'age', 'area', 'hobbies',
+          'connectionSource', 'suggestedByName', 'familyReviewStatus',
+          'verificationStatus', 'lastGreetingText', 'lastGreetingAt',
+          'connectedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'peerId', 'name', 'age', 'area', 'hobbies',
+          'connectionSource', 'suggestedByName', 'familyReviewStatus',
+          'verificationStatus', 'lastGreetingText', 'lastGreetingAt',
+          'connectedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == peerDocId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidId(data.peerId) &&
+        isBoundedString(data.name, 1, 60) &&
+        data.age is number && data.age >= 18 && data.age <= 120 &&
+        isBoundedString(data.area, 0, 80) &&
+        isStringList(data.hobbies, 10) &&
+        data.connectionSource in ['qr_in_person', 'family_suggested'] &&
+        isBoundedString(data.suggestedByName, 0, 60) &&
+        data.familyReviewStatus in ['unreviewed', 'family_verified', 'blocked'] &&
+        data.verificationStatus in ['verified', 'pending', 'blocked'] &&
+        isBoundedString(data.lastGreetingText, 0, 300) &&
+        isBoundedString(data.lastGreetingAt, 0, 40) &&
+        isBoundedString(data.connectedAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPeerMessage(data, messageId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'peerFriendId', 'senderType', 'senderName',
+          'textContent', 'isVoice', 'voiceDurationSec', 'audioUrl',
+          'createdAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'peerFriendId', 'senderType', 'senderName',
+          'textContent', 'isVoice', 'voiceDurationSec', 'audioUrl',
+          'createdAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == messageId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidId(data.peerFriendId) &&
+        data.senderType in ['senior', 'peer'] &&
+        isBoundedString(data.senderName, 1, 60) &&
+        isBoundedString(data.textContent, 0, 500) &&
+        data.isVoice is bool &&
+        data.voiceDurationSec is number && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 300 &&
+        isBoundedString(data.audioUrl, 0, 450000) &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPeerSuggestion(data, suggestionId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'peerId', 'name', 'age', 'area', 'hobbies',
+          'suggestedByName', 'note', 'status', 'createdAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'peerId', 'name', 'age', 'area', 'hobbies',
+          'suggestedByName', 'note', 'status', 'createdAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == suggestionId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidId(data.peerId) &&
+        isBoundedString(data.name, 1, 60) &&
+        data.age is number && data.age >= 18 && data.age <= 120 &&
+        isBoundedString(data.area, 0, 80) &&
+        isStringList(data.hobbies, 10) &&
+        isBoundedString(data.suggestedByName, 0, 60) &&
+        isBoundedString(data.note, 0, 300) &&
+        data.status in ['pending', 'accepted', 'dismissed'] &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSafetyReport(data, reportId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'targetPeerId', 'targetName', 'targetArea',
+          'reportedByRole', 'reportedByName', 'reason', 'details', 'status',
+          'adminNote', 'createdAtLabel', 'resolvedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'targetPeerId', 'targetName', 'targetArea',
+          'reportedByRole', 'reportedByName', 'reason', 'details', 'status',
+          'adminNote', 'createdAtLabel', 'resolvedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidId(data.targetPeerId) &&
+        isBoundedString(data.targetName, 1, 60) &&
+        isBoundedString(data.targetArea, 0, 80) &&
+        data.reportedByRole in ['senior', 'family'] &&
+        isBoundedString(data.reportedByName, 0, 60) &&
+        isBoundedString(data.reason, 1, 200) &&
+        isBoundedString(data.details, 0, 500) &&
+        data.status in ['open', 'blocked', 'dismissed'] &&
+        isBoundedString(data.adminNote, 0, 300) &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        isBoundedString(data.resolvedAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShift(data, shiftId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'elderName', 'elderAge', 'district', 'address',
+          'dateLabel', 'timeRange', 'compensation', 'activities', 'notes',
+          'companionId', 'status', 'shiftType', 'isFreeWeeklyQuota',
+          'checkedInAt', 'checkedOutAt', 'durationHours', 'packageName',
+          'insuranceFee', 'familyTotalPaid', 'platformCommission',
+          'familyPolicyAccepted', 'volunteerPolicyAccepted', 'paymentStatus',
+          'paymentCode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'elderName', 'elderAge', 'district', 'address',
+          'dateLabel', 'timeRange', 'compensation', 'activities', 'notes',
+          'companionId', 'status', 'shiftType', 'isFreeWeeklyQuota',
+          'checkedInAt', 'checkedOutAt', 'checkinLat', 'checkinLng',
+          'checkinAccuracyM', 'checkinDistanceM', 'durationHours', 'packageName',
+          'insuranceFee', 'familyTotalPaid', 'platformCommission',
+          'familyPolicyAccepted', 'volunteerPolicyAccepted', 'paymentStatus',
+          'paymentCode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == shiftId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.elderName, 1, 80) &&
+        data.elderAge is number && data.elderAge >= 18 && data.elderAge <= 120 &&
+        isBoundedString(data.district, 0, 80) &&
+        isBoundedString(data.address, 0, 200) &&
+        isBoundedString(data.dateLabel, 1, 40) &&
+        isBoundedString(data.timeRange, 1, 40) &&
+        data.compensation is number && data.compensation >= 0 && data.compensation <= 100000000 &&
+        isStringList(data.activities, 12) &&
+        isBoundedString(data.notes, 0, 400) &&
+        isBoundedString(data.companionId, 1, 64) &&
+        data.status in ['available', 'upcoming', 'checked_in', 'completed'] &&
+        data.shiftType in ['community', 'paid'] &&
+        data.isFreeWeeklyQuota is bool &&
+        isBoundedString(data.checkedInAt, 0, 40) &&
+        isBoundedString(data.checkedOutAt, 0, 40) &&
+        (!('checkinLat' in data) || data.checkinLat == null || data.checkinLat is number) &&
+        (!('checkinLng' in data) || data.checkinLng == null || data.checkinLng is number) &&
+        (!('checkinAccuracyM' in data) || data.checkinAccuracyM == null || data.checkinAccuracyM is number) &&
+        (!('checkinDistanceM' in data) || data.checkinDistanceM == null || data.checkinDistanceM is number) &&
+        data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 12 &&
+        isBoundedString(data.packageName, 0, 120) &&
+        data.insuranceFee is number && data.insuranceFee >= 0 && data.insuranceFee <= 1000000 &&
+        data.familyTotalPaid is number && data.familyTotalPaid >= 0 && data.familyTotalPaid <= 100000000 &&
+        data.platformCommission is number && data.platformCommission >= 0 && data.platformCommission <= 100000000 &&
+        data.familyPolicyAccepted is bool &&
+        data.volunteerPolicyAccepted is bool &&
+        data.paymentStatus in ['pending_verification', 'verified'] &&
+        isBoundedString(data.paymentCode, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShiftReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'shiftId', 'companionId', 'companionName', 'companionAvatar',
+          'elderName', 'mood', 'completedActivities', 'note', 'submittedAt',
+          'durationHours', 'familyRating', 'originalFamilyRating', 'familyThankYou',
+          'familyRatingReason', 'ratingShieldStatus', 'preferredRebook',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'shiftId', 'companionId', 'companionName', 'companionAvatar',
+          'elderName', 'mood', 'completedActivities', 'note', 'submittedAt',
+          'durationHours', 'familyRating', 'originalFamilyRating', 'familyThankYou',
+          'familyRatingReason', 'ratingShieldStatus', 'preferredRebook',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.shiftId) &&
+        isBoundedString(data.companionId, 0, 64) &&
+        isBoundedString(data.companionName, 1, 80) &&
+        isBoundedString(data.companionAvatar, 0, 450000) &&
+        isBoundedString(data.elderName, 1, 80) &&
+        data.mood in ['happy', 'calm', 'tired'] &&
+        isStringList(data.completedActivities, 12) &&
+        isBoundedString(data.note, 0, 1000) &&
+        isBoundedString(data.submittedAt, 0, 40) &&
+        data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 12 &&
+        data.familyRating is number && data.familyRating >= 0 && data.familyRating <= 5 &&
+        data.originalFamilyRating is number && data.originalFamilyRating >= 0 && data.originalFamilyRating <= 5 &&
+        isBoundedString(data.familyThankYou, 0, 500) &&
+        isBoundedString(data.familyRatingReason, 0, 300) &&
+        data.ratingShieldStatus in ['normal', 'under_review', 'restored', 'adjusted', 'upheld'] &&
+        data.preferredRebook is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRatingDispute(data, disputeId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'reportId', 'shiftId', 'companionId', 'companionName',
+          'elderName', 'originalRating', 'familyReason', 'familyComment',
+          'ctvExplanation', 'evidence', 'status', 'familyRecheckStatus',
+          'familyRecheckNote', 'familyProposedRating', 'ctvRecheckStatus',
+          'ctvRecheckNote', 'adminNote', 'finalRating', 'createdAtLabel',
+          'resolvedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'reportId', 'shiftId', 'companionId', 'companionName',
+          'elderName', 'originalRating', 'familyReason', 'familyComment',
+          'ctvExplanation', 'evidence', 'status', 'familyRecheckStatus',
+          'familyRecheckNote', 'familyProposedRating', 'ctvRecheckStatus',
+          'ctvRecheckNote', 'adminNote', 'finalRating', 'createdAtLabel',
+          'resolvedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == disputeId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.reportId) &&
+        isBoundedString(data.shiftId, 0, 128) &&
+        isBoundedString(data.companionId, 0, 64) &&
+        isBoundedString(data.companionName, 1, 80) &&
+        isBoundedString(data.elderName, 0, 80) &&
+        data.originalRating is number && data.originalRating >= 1 && data.originalRating <= 5 &&
+        isBoundedString(data.familyReason, 0, 300) &&
+        isBoundedString(data.familyComment, 0, 500) &&
+        isBoundedString(data.ctvExplanation, 1, 800) &&
+        data.evidence is map &&
+        data.status in ['submitted', 'rechecking', 'restored', 'adjusted', 'upheld'] &&
+        data.familyRecheckStatus in ['not_requested', 'pending', 'adjusted_mistake', 'confirmed_original'] &&
+        isBoundedString(data.familyRecheckNote, 0, 500) &&
+        data.familyProposedRating is number && data.familyProposedRating >= 0 && data.familyProposedRating <= 5 &&
+        data.ctvRecheckStatus in ['not_requested', 'pending', 'confirmed'] &&
+        isBoundedString(data.ctvRecheckNote, 0, 500) &&
+        isBoundedString(data.adminNote, 0, 500) &&
+        data.finalRating is number && data.finalRating >= 0 && data.finalRating <= 5 &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        isBoundedString(data.resolvedAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'shiftId', 'paymentCode', 'elderName', 'companionId',
+          'companionName', 'packageName', 'paymentMode', 'sessionsCount',
+          'durationHours', 'serviceAmount', 'insuranceAmount', 'platformCommission',
+          'companionPayout', 'totalAmount', 'method', 'platformSponsoredInsurance',
+          'status', 'createdAtLabel', 'verifiedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'shiftId', 'paymentCode', 'elderName', 'companionId',
+          'companionName', 'packageName', 'paymentMode', 'sessionsCount',
+          'durationHours', 'serviceAmount', 'insuranceAmount', 'platformCommission',
+          'companionPayout', 'totalAmount', 'method', 'platformSponsoredInsurance',
+          'status', 'createdAtLabel', 'verifiedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == paymentId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.shiftId) &&
+        isBoundedString(data.paymentCode, 1, 40) &&
+        isBoundedString(data.elderName, 0, 80) &&
+        isBoundedString(data.companionId, 0, 64) &&
+        isBoundedString(data.companionName, 0, 80) &&
+        isBoundedString(data.packageName, 1, 120) &&
+        data.paymentMode in ['single_session', 'monthly_package', 'free_weekly_quota'] &&
+        data.sessionsCount is number && data.sessionsCount >= 1 && data.sessionsCount <= 30 &&
+        data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 12 &&
+        data.serviceAmount is number && data.serviceAmount >= 0 && data.serviceAmount <= 100000000 &&
+        data.insuranceAmount is number && data.insuranceAmount >= 0 && data.insuranceAmount <= 10000000 &&
+        data.platformCommission is number && data.platformCommission >= 0 && data.platformCommission <= 100000000 &&
+        data.companionPayout is number && data.companionPayout >= 0 && data.companionPayout <= 100000000 &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000 &&
+        data.method in ['vietqr', 'free_weekly_quota'] &&
+        data.platformSponsoredInsurance is bool &&
+        data.status in ['pending_verification', 'verified'] &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        isBoundedString(data.verifiedAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayout(data, payoutId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'companionId', 'companionName', 'referenceCode',
+          'bankName', 'accountNumber', 'accountHolder', 'amount', 'status',
+          'note', 'createdAtLabel', 'processedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'companionId', 'companionName', 'referenceCode',
+          'bankName', 'accountNumber', 'accountHolder', 'amount', 'status',
+          'note', 'createdAtLabel', 'processedAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == payoutId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.companionId, 0, 64) &&
+        isBoundedString(data.companionName, 1, 80) &&
+        isBoundedString(data.referenceCode, 1, 40) &&
+        isBoundedString(data.bankName, 1, 80) &&
+        isBoundedString(data.accountNumber, 1, 40) &&
+        isBoundedString(data.accountHolder, 1, 80) &&
+        data.amount is number && data.amount >= 50000 && data.amount <= 50000000 &&
+        data.status in ['pending', 'paid', 'rejected'] &&
+        isBoundedString(data.note, 0, 300) &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        isBoundedString(data.processedAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFriendConnection(data, connectionId) {
+      return data.keys().hasAll([
+          'id', 'requesterUid', 'recipientUid', 'requesterName', 'requesterAvatar',
+          'requesterRole', 'recipientName', 'recipientAvatar', 'recipientRole',
+          'relationLabel', 'introGreeting', 'connectionChannel', 'status',
+          'createdAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requesterUid', 'recipientUid', 'requesterName', 'requesterAvatar',
+          'requesterRole', 'recipientName', 'recipientAvatar', 'recipientRole',
+          'relationLabel', 'introGreeting', 'connectionChannel', 'status',
+          'createdAtLabel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == connectionId &&
+        isValidId(data.id) &&
+        isValidId(data.requesterUid) &&
+        isValidId(data.recipientUid) &&
+        data.requesterUid != data.recipientUid &&
+        isBoundedString(data.requesterName, 1, 60) &&
+        isBoundedString(data.requesterAvatar, 0, 450000) &&
+        isRoleValue(data.requesterRole) &&
+        isBoundedString(data.recipientName, 1, 60) &&
+        isBoundedString(data.recipientAvatar, 0, 450000) &&
+        isRoleValue(data.recipientRole) &&
+        isBoundedString(data.relationLabel, 0, 40) &&
+        isBoundedString(data.introGreeting, 0, 240) &&
+        data.connectionChannel in ['invite_code', 'qr_scan', 'phone_greeting'] &&
+        data.status in ['pending', 'accepted', 'declined', 'cancelled'] &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmergency(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'active', 'triggeredBy', 'discreet', 'triggeredAtLabel',
+          'locationText', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'active', 'triggeredBy', 'discreet', 'triggeredAtLabel',
+          'locationText', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.active is bool &&
+        data.triggeredBy in ['', 'senior', 'volunteer'] &&
+        data.discreet is bool &&
+        isBoundedString(data.triggeredAtLabel, 0, 40) &&
+        isBoundedString(data.locationText, 0, 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        isBoundedString(data.email, 1, 160) &&
+        isBoundedString(data.grantedBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidParticipantUids(uids) {
+      return uids is list &&
+        uids.size() >= 1 &&
+        uids.size() <= 2 &&
+        isValidId(uids[0]) &&
+        (uids.size() == 1 || (isValidId(uids[1]) && uids[0] != uids[1]));
+    }
+
+    function isValidContactLookup(data, lookupHash) {
+      return data.keys().hasAll([
+          'hash', 'ownerId', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hash', 'ownerId', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hash == lookupHash &&
+        isValidHash(data.hash) &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.displayName, 1, 60) &&
+        isBoundedString(data.photoUrl, 0, 450000) &&
+        isRoleValue(data.role) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectConversation(data, conversationId) {
+      return data.keys().hasAll([
+          'id', 'kind', 'ownerId', 'participantUids', 'title',
+          'participantAUid', 'participantAName', 'participantAAvatar', 'participantARole',
+          'participantBUid', 'participantBName', 'participantBAvatar', 'participantBRole',
+          'lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageSenderPersona',
+          'lastMessageSenderName', 'lastMessageAtLabel', 'lastMessageAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'kind', 'ownerId', 'participantUids', 'title',
+          'participantAUid', 'participantAName', 'participantAAvatar', 'participantARole',
+          'participantBUid', 'participantBName', 'participantBAvatar', 'participantBRole',
+          'lastMessageText', 'lastMessageType', 'lastMessageSenderUid', 'lastMessageSenderPersona',
+          'lastMessageSenderName', 'lastMessageAtLabel', 'lastMessageAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == conversationId &&
+        isValidId(data.id) &&
+        data.kind in ['shared_account', 'two_accounts'] &&
+        isValidId(data.ownerId) &&
+        isValidParticipantUids(data.participantUids) &&
+        (
+          (data.kind == 'shared_account' &&
+            data.participantUids.size() == 1 &&
+            data.participantUids[0] == data.participantAUid &&
+            data.participantBUid == '') ||
+          (data.kind == 'two_accounts' &&
+            data.participantUids.size() == 2 &&
+            data.participantAUid in data.participantUids &&
+            data.participantBUid in data.participantUids &&
+            data.participantAUid != data.participantBUid)
+        ) &&
+        isBoundedString(data.title, 1, 80) &&
+        isValidId(data.participantAUid) &&
+        isBoundedString(data.participantAName, 1, 60) &&
+        isBoundedString(data.participantAAvatar, 0, 450000) &&
+        isRoleValue(data.participantARole) &&
+        isBoundedString(data.participantBUid, 0, 128) &&
+        isBoundedString(data.participantBName, 0, 60) &&
+        isBoundedString(data.participantBAvatar, 0, 450000) &&
+        data.participantBRole in ['', 'senior', 'family', 'volunteer', 'admin'] &&
+        isBoundedString(data.lastMessageText, 0, 300) &&
+        data.lastMessageType in ['', 'text', 'voice', 'image'] &&
+        isBoundedString(data.lastMessageSenderUid, 0, 128) &&
+        data.lastMessageSenderPersona in ['', 'senior', 'family', 'volunteer', 'admin'] &&
+        isBoundedString(data.lastMessageSenderName, 0, 60) &&
+        isBoundedString(data.lastMessageAtLabel, 0, 40) &&
+        data.lastMessageAtMs is number && data.lastMessageAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data, conversationId, messageId) {
+      return data.keys().hasAll([
+          'id', 'conversationId', 'participantUids', 'senderUid', 'senderPersona',
+          'senderName', 'senderAvatar', 'senderDeviceId', 'messageType', 'textContent',
+          'imageUrl', 'audioUrl', 'voiceDurationSec', 'createdAtLabel', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'participantUids', 'senderUid', 'senderPersona',
+          'senderName', 'senderAvatar', 'senderDeviceId', 'messageType', 'textContent',
+          'imageUrl', 'audioUrl', 'voiceDurationSec', 'createdAtLabel', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.id == messageId &&
+        isValidId(data.id) &&
+        data.conversationId == conversationId &&
+        isValidId(data.conversationId) &&
+        isValidParticipantUids(data.participantUids) &&
+        isValidId(data.senderUid) &&
+        (data.senderUid in data.participantUids) &&
+        isRoleValue(data.senderPersona) &&
+        isBoundedString(data.senderName, 1, 60) &&
+        isBoundedString(data.senderAvatar, 0, 450000) &&
+        isBoundedString(data.senderDeviceId, 1, 64) &&
+        data.messageType in ['text', 'voice', 'image'] &&
+        isBoundedString(data.textContent, 0, 1000) &&
+        isBoundedString(data.imageUrl, 0, 450000) &&
+        isBoundedString(data.audioUrl, 0, 450000) &&
+        data.voiceDurationSec is number && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 300 &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDirectPresence(data, conversationId, presenceKey) {
+      return data.keys().hasAll([
+          'id', 'conversationId', 'participantUids', 'uid', 'persona', 'displayName',
+          'deviceId', 'online', 'lastSeenMs', 'lastReadMessageId', 'lastReadAtMs',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'participantUids', 'uid', 'persona', 'displayName',
+          'deviceId', 'online', 'lastSeenMs', 'lastReadMessageId', 'lastReadAtMs',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == presenceKey &&
+        isValidId(data.id) &&
+        data.conversationId == conversationId &&
+        isValidId(data.conversationId) &&
+        isValidParticipantUids(data.participantUids) &&
+        isValidId(data.uid) &&
+        (data.uid in data.participantUids) &&
+        isRoleValue(data.persona) &&
+        isBoundedString(data.displayName, 1, 60) &&
+        isBoundedString(data.deviceId, 1, 64) &&
+        data.online is bool &&
+        data.lastSeenMs is number && data.lastSeenMs >= 0 &&
+        isBoundedString(data.lastReadMessageId, 0, 128) &&
+        data.lastReadAtMs is number && data.lastReadAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLiveLocketPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'deliveryMode', 'participantUids', 'senderUid', 'senderDeviceId',
+          'senderName', 'senderRelation', 'senderAvatar', 'recipientUid', 'recipientName',
+          'imageUrl', 'caption', 'voiceAudioUrl', 'voiceDurationSec', 'replies',
+          'seenByRecipientAtMs', 'seenByRecipientLabel', 'createdAtLabel', 'createdAtMs',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'deliveryMode', 'participantUids', 'senderUid', 'senderDeviceId',
+          'senderName', 'senderRelation', 'senderAvatar', 'recipientUid', 'recipientName',
+          'imageUrl', 'caption', 'voiceAudioUrl', 'voiceDurationSec', 'replies',
+          'seenByRecipientAtMs', 'seenByRecipientLabel', 'createdAtLabel', 'createdAtMs',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == postId &&
+        isValidId(data.id) &&
+        data.deliveryMode in ['shared_account', 'two_accounts'] &&
+        isValidParticipantUids(data.participantUids) &&
+        isValidId(data.senderUid) &&
+        isValidId(data.recipientUid) &&
+        (data.senderUid in data.participantUids) &&
+        (data.recipientUid in data.participantUids) &&
+        (
+          (data.deliveryMode == 'shared_account' &&
+            data.participantUids.size() == 1 &&
+            data.senderUid == data.recipientUid) ||
+          (data.deliveryMode == 'two_accounts' &&
+            data.participantUids.size() == 2 &&
+            data.senderUid != data.recipientUid)
+        ) &&
+        isBoundedString(data.senderDeviceId, 1, 64) &&
+        isBoundedString(data.senderName, 1, 60) &&
+        isBoundedString(data.senderRelation, 0, 40) &&
+        isBoundedString(data.senderAvatar, 0, 450000) &&
+        isBoundedString(data.recipientName, 0, 60) &&
+        isBoundedString(data.imageUrl, 0, 450000) &&
+        isBoundedString(data.caption, 0, 300) &&
+        isBoundedString(data.voiceAudioUrl, 0, 450000) &&
+        data.voiceDurationSec is number && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 300 &&
+        isMapList(data.replies, 30) &&
+        data.seenByRecipientAtMs is number && data.seenByRecipientAtMs >= 0 &&
+        isBoundedString(data.seenByRecipientLabel, 0, 40) &&
+        isBoundedString(data.createdAtLabel, 0, 40) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 4 & 6: Final Production Rules (Auth -> Static -> Relational)
+    // -------------------------------------------------------------------------
+
+    // 1. Private User Profile (PII Isolated: Owner or Admin ONLY)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isAdmin());
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().uid == existing().uid &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().email == existing().email &&
+            incoming().peerPrivacy.verificationStatus == existing().peerPrivacy.verificationStatus &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['accountRole', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['phoneNumber', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['inviteCode', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['connectionPrivacyMode', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['seniorSettings', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['peerPrivacy', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['sleepTracker', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['weeklySummary', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['preferredCompanionId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['weeklyFreeHoursUsed', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['weeklyCommunityHours', 'volunteerHours', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['weeklyFreeHoursUsed', 'weeklyCommunityHours', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['volunteerHours', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'seniorSettings', 'peerPrivacy', 'sleepTracker', 'weeklyFreeHoursUsed',
+                'weeklyCommunityHours', 'volunteerHours', 'preferredCompanionId',
+                'weeklySummary', 'starterMode', 'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Subcollection 1A: 4-Session Pillbox
+      match /medications/{sessionId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(sessionId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(sessionId) &&
+          isValidMedicationSlot(incoming(), sessionId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(sessionId) &&
+          isValidMedicationSlot(incoming(), sessionId, userId) &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['taken', 'takenAt', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['pills', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['time', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['label', 'time', 'taken', 'takenAt', 'pills', 'updatedAt'])
+              )
+            )
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(sessionId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1B: Daily Reminders
+      match /reminders/{reminderId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(reminderId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(reminderId) &&
+          isValidReminder(incoming(), reminderId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(reminderId) &&
+          isValidReminder(incoming(), reminderId, userId) &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'updatedAt'])
+            )
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(reminderId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1C: Family Locket Posts
+      match /locketPosts/{postId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(postId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(postId) &&
+          isValidLocketPost(incoming(), postId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(postId) &&
+          isValidLocketPost(incoming(), postId, userId) &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'updatedAt'])
+            )
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(postId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1D: Chat Messages
+      match /chatMessages/{messageId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(messageId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(messageId) &&
+          isValidChatMessage(incoming(), messageId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(messageId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1E: Safe Same-Age Peer Friends
+      match /peerFriends/{peerDocId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(peerDocId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(peerDocId) &&
+          isValidPeerFriend(incoming(), peerDocId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(peerDocId) &&
+          isValidPeerFriend(incoming(), peerDocId, userId) &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['familyReviewStatus', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['lastGreetingText', 'lastGreetingAt', 'updatedAt'])
+              )
+            )
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(peerDocId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1F: Peer Messages
+      match /peerMessages/{messageId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(messageId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(messageId) &&
+          isValidPeerMessage(incoming(), messageId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(messageId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1G: Peer Suggestions
+      match /peerSuggestions/{suggestionId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(suggestionId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(suggestionId) &&
+          isValidPeerSuggestion(incoming(), suggestionId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(suggestionId) &&
+          isValidPeerSuggestion(incoming(), suggestionId, userId) &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              existing().status == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(suggestionId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection 1H: Safety Reports (Terminal Lock on blocked/dismissed)
+      match /safetyReports/{reportId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(reportId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isSignedIn() && isValidId(userId) &&
+          (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) &&
+          isValidSafetyReport(incoming(), reportId, userId) &&
+          incoming().status == 'open' &&
+          incoming().adminNote == '' &&
+          incoming().resolvedAtLabel == '' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          userExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) &&
+          isValidSafetyReport(incoming(), reportId, userId) &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              existing().status == 'open' &&
+              incoming().status == 'open' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['details', 'updatedAt'])
+            )
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // 2. PII-Free Public Profiles (Direct Get Only — No Blanket Scraping)
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isAdmin());
+
+      allow update: if isVerifiedUser() && isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().uid == existing().uid &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'inviteCode', 'peerArea', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 3. Invite Code Direct Lookup (No List Allowed)
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() && isValidId(code) &&
+        isValidInviteCode(incoming(), code) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(code) &&
+        isValidInviteCode(incoming(), code) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().code == existing().code &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(code) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 4. Companion Shifts (Terminal State Locking on completed)
+    match /shifts/{shiftId} {
+      allow get: if isSignedIn() && isValidId(shiftId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(shiftId) &&
+        isValidShift(incoming(), shiftId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(shiftId) &&
+        isValidShift(incoming(), shiftId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'completed' &&
+            (
+              // Action: Verify VietQR payment on shift
+              (existing().paymentStatus == 'pending_verification' && incoming().paymentStatus == 'verified' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt'])) ||
+              // Action: Accept shift & agree policy
+              (existing().status in ['available', 'upcoming'] && incoming().status == 'upcoming' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'volunteerPolicyAccepted', 'updatedAt'])) ||
+              // Action: GPS check-in
+              (existing().status == 'upcoming' && incoming().status == 'checked_in' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'checkedInAt', 'checkinLat', 'checkinLng',
+                  'checkinAccuracyM', 'checkinDistanceM', 'volunteerPolicyAccepted', 'updatedAt'
+                ])) ||
+              // Action: Check-out timestamp before report submission
+              (existing().status == 'checked_in' && incoming().status == 'checked_in' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['checkedOutAt', 'updatedAt'])) ||
+              // Action: Complete shift with final report settlement
+              (existing().status == 'checked_in' && incoming().status == 'completed' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'checkedOutAt', 'compensation', 'platformCommission', 'updatedAt'
+                ]))
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(shiftId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Shift Reports (Parent Shift Existence Enforced)
+    match /shiftReports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(reportId) &&
+        isValidShiftReport(incoming(), reportId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        shiftExistsOrCreated(incoming().shiftId);
+
+      allow update: if isVerifiedUser() && isValidId(reportId) &&
+        isValidShiftReport(incoming(), reportId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().shiftId == existing().shiftId &&
+        incoming().id == existing().id &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'familyRating', 'originalFamilyRating', 'familyThankYou',
+                'familyRatingReason', 'ratingShieldStatus', 'preferredRebook', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['ratingShieldStatus', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(reportId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 6. Rating Shield Disputes (Parent Report Existence + Terminal Lock + Admin Resolution)
+    match /ratingDisputes/{disputeId} {
+      allow get: if isSignedIn() && isValidId(disputeId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(disputeId) &&
+        isValidRatingDispute(incoming(), disputeId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        incoming().adminNote == '' &&
+        incoming().finalRating == 0 &&
+        incoming().resolvedAtLabel == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        reportExistsOrCreated(incoming().reportId);
+
+      allow update: if isVerifiedUser() && isValidId(disputeId) &&
+        isValidRatingDispute(incoming(), disputeId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().reportId == existing().reportId &&
+        incoming().id == existing().id &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            !(existing().status in ['restored', 'adjusted', 'upheld']) &&
+            (
+              // Action: Family submits recheck confirmation
+              (existing().status == 'rechecking' && incoming().status == 'rechecking' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'familyRecheckStatus', 'familyProposedRating', 'familyRecheckNote', 'updatedAt'
+                ])) ||
+              // Action: CTV submits recheck confirmation note
+              (existing().status == 'rechecking' && incoming().status == 'rechecking' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'ctvRecheckStatus', 'ctvRecheckNote', 'updatedAt'
+                ]))
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(disputeId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 7. VietQR Payments (Parent Shift Existence + Terminal State Lock)
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        shiftExistsOrCreated(incoming().shiftId);
+
+      allow update: if isVerifiedUser() && isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().shiftId == existing().shiftId &&
+        incoming().id == existing().id &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status == 'pending_verification' &&
+            incoming().status == 'verified' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAtLabel', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(paymentId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 8. Volunteer Payout Requests (Admin-Only Approval + Terminal State Lock)
+    match /payouts/{payoutId} {
+      allow get: if isSignedIn() && isValidId(payoutId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(payoutId) &&
+        isValidPayout(incoming(), payoutId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().note == '' &&
+        incoming().processedAtLabel == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(payoutId) &&
+        isValidPayout(incoming(), payoutId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        isAdmin() &&
+        existing().status == 'pending' &&
+        incoming().status in ['paid', 'rejected'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'referenceCode', 'note', 'processedAtLabel', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(payoutId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 9. Family & Friend Two-Way Connections
+    match /friendConnections/{connectionId} {
+      allow get: if isSignedIn() && isValidId(connectionId) &&
+        (existing().requesterUid == request.auth.uid || existing().recipientUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.requesterUid == request.auth.uid || resource.data.recipientUid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(connectionId) &&
+        isValidFriendConnection(incoming(), connectionId) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(connectionId) &&
+        isValidFriendConnection(incoming(), connectionId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().id == existing().id &&
+        (
+          isAdmin() ||
+          (
+            existing().recipientUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status in ['accepted', 'declined'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().requesterUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(connectionId) &&
+        (existing().requesterUid == request.auth.uid || existing().recipientUid == request.auth.uid || isAdmin());
+    }
+
+    // 10. Real-Time Emergency SOS State
+    match /emergencies/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(userId) &&
+        isValidEmergency(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isAdmin());
+
+      allow update: if isVerifiedUser() && isValidId(userId) &&
+        isValidEmergency(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'active', 'triggeredBy', 'discreet', 'triggeredAtLabel', 'locationText', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 11. Trusted Admin Allowlist (Admin-Only Writes)
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+
+      allow create: if isAdmin() && isValidId(userId) &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 12. PII-Safe Contact Hash Lookup (No List Enumeration, Exact SHA-256 Get Only)
+    match /contactLookup/{lookupHash} {
+      allow get: if isSignedIn() && isValidHash(lookupHash);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() && isValidHash(lookupHash) &&
+        isValidContactLookup(incoming(), lookupHash) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidHash(lookupHash) &&
+        isValidContactLookup(incoming(), lookupHash) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().hash == existing().hash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoUrl', 'role', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidHash(lookupHash) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 13. Real-Time Direct Conversations (2 Accounts & Shared 1 Account)
+    match /directConversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) &&
+        (
+          (resource == null && (
+            conversationId == 'shared_' + request.auth.uid ||
+            conversationId.matches('^pair_' + request.auth.uid + '_[a-zA-Z0-9\\-]+$') ||
+            conversationId.matches('^pair_[a-zA-Z0-9\\-]+_' + request.auth.uid + '$')
+          )) ||
+          (resource != null && (request.auth.uid in existing().participantUids || isAdmin()))
+        );
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.participantUids || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(conversationId) &&
+        isValidDirectConversation(incoming(), conversationId) &&
+        incoming().ownerId == request.auth.uid &&
+        (request.auth.uid in incoming().participantUids) &&
+        (
+          (incoming().kind == 'shared_account' && conversationId == 'shared_' + request.auth.uid) ||
+          (incoming().kind == 'two_accounts' &&
+            incoming().participantAUid < incoming().participantBUid &&
+            conversationId == 'pair_' + incoming().participantAUid + '_' + incoming().participantBUid)
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(conversationId) &&
+        isValidDirectConversation(incoming(), conversationId) &&
+        (request.auth.uid in existing().participantUids || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().kind == existing().kind &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().participantUids == existing().participantUids &&
+        incoming().participantAUid == existing().participantAUid &&
+        incoming().participantBUid == existing().participantBUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'participantAName', 'participantAAvatar', 'participantARole',
+            'participantBName', 'participantBAvatar', 'participantBRole',
+            'lastMessageText', 'lastMessageType', 'lastMessageSenderUid',
+            'lastMessageSenderPersona', 'lastMessageSenderName',
+            'lastMessageAtLabel', 'lastMessageAtMs', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isAdmin() && isValidId(conversationId);
+
+      // 13a. Immutable Real-Time Chat Messages (Master Gate -> Parent Conversation)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) &&
+          (resource != null && (request.auth.uid in existing().participantUids || isAdmin()));
+        allow list: if isSignedIn() && isValidId(conversationId) &&
+          (request.auth.uid in resource.data.participantUids || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(conversationId) && isValidId(messageId) &&
+          isValidDirectMessage(incoming(), conversationId, messageId) &&
+          incoming().senderUid == request.auth.uid &&
+          (request.auth.uid in incoming().participantUids) &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/directConversations/$(conversationId)) &&
+          getAfter(/databases/$(database)/documents/directConversations/$(conversationId)).data.participantUids == incoming().participantUids;
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
+      }
+
+      // 13b. Live Online Presence & Read-Receipt Cursors (Master Gate -> Parent Conversation)
+      match /presence/{presenceKey} {
+        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(presenceKey) &&
+          (
+            (resource == null && (
+              presenceKey == request.auth.uid ||
+              presenceKey.matches('^' + request.auth.uid + '_(senior|family|volunteer|admin)$')
+            )) ||
+            (resource != null && (request.auth.uid in existing().participantUids || isAdmin()))
+          );
+        allow list: if isSignedIn() && isValidId(conversationId) &&
+          (request.auth.uid in resource.data.participantUids || isBootstrapAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(conversationId) && isValidId(presenceKey) &&
+          isValidDirectPresence(incoming(), conversationId, presenceKey) &&
+          incoming().uid == request.auth.uid &&
+          (request.auth.uid in incoming().participantUids) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/directConversations/$(conversationId)) &&
+          getAfter(/databases/$(database)/documents/directConversations/$(conversationId)).data.participantUids == incoming().participantUids;
+
+        allow update: if isVerifiedUser() && isValidId(conversationId) && isValidId(presenceKey) &&
+          isValidDirectPresence(incoming(), conversationId, presenceKey) &&
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().participantUids == existing().participantUids &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'persona', 'displayName', 'deviceId', 'online', 'lastSeenMs',
+            'lastReadMessageId', 'lastReadAtMs', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() && isValidId(conversationId) && isValidId(presenceKey) &&
+          (existing().uid == request.auth.uid || isAdmin());
+      }
+    }
+
+    // 14. High-Speed Real-Time Family Locket (1 Shared Account & 2 Google Accounts)
+    match /liveLocketPosts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) &&
+        (request.auth.uid in existing().participantUids || isAdmin());
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.participantUids || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(postId) &&
+        isValidLiveLocketPost(incoming(), postId) &&
+        incoming().senderUid == request.auth.uid &&
+        (request.auth.uid in incoming().participantUids) &&
+        incoming().seenByRecipientAtMs == 0 &&
+        incoming().seenByRecipientLabel == '' &&
+        incoming().replies.size() == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(postId) &&
+        isValidLiveLocketPost(incoming(), postId) &&
+        incoming().id == existing().id &&
+        incoming().deliveryMode == existing().deliveryMode &&
+        incoming().participantUids == existing().participantUids &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().senderDeviceId == existing().senderDeviceId &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().imageUrl == existing().imageUrl &&
+        incoming().caption == existing().caption &&
+        incoming().voiceAudioUrl == existing().voiceAudioUrl &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            (request.auth.uid in existing().participantUids) &&
+            (
+              // Action 1: Mark seen by Elder device
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
+              ]) ||
+              // Action 2: Append quick voice reply
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'replies', 'updatedAt'
+              ]) ||
+              // Action 3: Append quick voice reply and mark seen atomically
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'replies', 'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(postId) &&
+        (existing().senderUid == request.auth.uid || isAdmin());
+    }
+  }
+}

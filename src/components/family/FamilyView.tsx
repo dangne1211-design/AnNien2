@@ -6,14 +6,17 @@ import {
   CalendarPlus,
   Camera,
   Check,
+  CheckCheck,
   CheckCircle2,
   Clock,
+  Contact,
   Gift,
   Heart,
   HeartHandshake,
   Home,
   Loader2,
   MapPin,
+  MessageCircle,
   MessageSquareHeart,
   Mic,
   Moon,
@@ -25,6 +28,7 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Smartphone,
   Smile,
   Square,
   Star,
@@ -32,9 +36,11 @@ import {
   Upload,
   UserCheck,
   UserPlus,
+  Users,
   Volume2,
 } from 'lucide-react';
 import { useAnNhien } from '../../context/AnNhienContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   ALLOWED_SESSION_DURATIONS,
   ASSETS,
@@ -47,8 +53,16 @@ import {
   PRICING_CONFIG,
 } from '../../data/initialData';
 import { evaluateCtvTier } from '../../lib/ctvTiers';
+import { fetchGoogleContacts } from '../../lib/googleContacts';
+import { matchGoogleContactsFs } from '../../lib/directChatRepo';
 import {
+  blobToLiveLocketAudioDataUrl,
+  compressLocketPhotoFile,
+} from '../../lib/liveLocketRepo';
+import {
+  LocketRecipientTarget,
   LocketVoiceReply,
+  MatchedGoogleContact,
   PaymentMode,
   ReminderCategory,
   SessionDurationHours,
@@ -71,11 +85,12 @@ import { FamilyBookingTrackerTab } from './FamilyBookingTrackerTab';
 import { FamilyPeerSafetyCard } from './FamilyPeerSafetyCard';
 import { FamilyPillboxCard } from './FamilyPillboxCard';
 import { SleepWidgetCard } from './SleepWidgetCard';
+import { DirectChatHub } from '../shared/DirectChatHub';
 
-type FamilyTab = 'dashboard' | 'locket' | 'booking';
+type FamilyTab = 'dashboard' | 'locket' | 'booking' | 'chat';
 type BookingSubTab = 'new' | 'track';
 
-const FAMILY_TAB_ORDER: readonly FamilyTab[] = ['dashboard', 'locket', 'booking'];
+const FAMILY_TAB_ORDER: readonly FamilyTab[] = ['dashboard', 'locket', 'booking', 'chat'];
 const BOOKING_SUBTAB_ORDER: readonly BookingSubTab[] = ['new', 'track'];
 
 const QUICK_CAPTIONS = [
@@ -148,7 +163,9 @@ export const FamilyView: React.FC = () => {
     refreshAppData,
     showToast,
     userProfile,
+    unreadDirectChatCount,
   } = useAnNhien();
+  const { user, contactsAccessToken, connectGoogleContacts, clearContactsAccessToken } = useAuth();
 
   const activeFamilyName =
     (userProfile.isSignedIn || userProfile.isCustomName) && userProfile.displayName
@@ -235,8 +252,21 @@ export const FamilyView: React.FC = () => {
     scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [tab, bookingSubTab]);
 
-  // Locket composer state (Photo + Text + Family Voice)
+  // Locket composer state (Photo + Text + Family Voice + Fast Real-Time Target)
   const [selectedPhotoUrl, setSelectedPhotoUrl] = useState<string>('');
+  const [compressingPhoto, setCompressingPhoto] = useState<boolean>(false);
+  const [locketRecipientMode, setLocketRecipientMode] = useState<
+    'shared_account' | 'connected' | 'google_contacts'
+  >('shared_account');
+  const [selectedRecipient, setSelectedRecipient] = useState<{
+    uid: string;
+    displayName: string;
+    avatar?: string;
+    source: 'connected' | 'google_contacts';
+  } | null>(null);
+  const [locketGoogleContacts, setLocketGoogleContacts] = useState<MatchedGoogleContact[]>([]);
+  const [loadingLocketContacts, setLoadingLocketContacts] = useState(false);
+  const [locketContactsError, setLocketContactsError] = useState<string | null>(null);
   const [senderChoice, setSenderChoice] = useState<'buu' | 'an'>('buu');
   const resolvedSenderName =
     appMode === 'demo'
@@ -535,16 +565,63 @@ export const FamilyView: React.FC = () => {
     }
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setSelectedPhotoUrl(reader.result);
+    setCompressingPhoto(true);
+    try {
+      const compactDataUrl = await compressLocketPhotoFile(file);
+      setSelectedPhotoUrl(compactDataUrl);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Chưa xử lý được ảnh, vui lòng chọn ảnh khác.',
+        'sos'
+      );
+    } finally {
+      setCompressingPhoto(false);
+    }
+  };
+
+  const handleLoadLocketGoogleContacts = async () => {
+    if (appMode !== 'real' || !user?.uid) {
+      showToast('Hãy đăng nhập tài khoản Google thật để chọn người nhận từ Danh bạ Google', 'default');
+      return;
+    }
+    setLoadingLocketContacts(true);
+    setLocketContactsError(null);
+    try {
+      let token = contactsAccessToken;
+      if (!token) {
+        token = await connectGoogleContacts();
+        if (!token) {
+          setLocketContactsError('Chưa cấp quyền đọc Danh bạ Google.');
+          return;
+        }
       }
-    };
-    reader.readAsDataURL(file);
+      const res = await fetchGoogleContacts(token);
+      if (res.tokenExpired) {
+        clearContactsAccessToken();
+      }
+      if (res.error) {
+        setLocketContactsError(res.error);
+        return;
+      }
+      const matched = await matchGoogleContactsFs(user.uid, res.contacts);
+      setLocketGoogleContacts(matched);
+      const matchedCount = matched.filter((m) => Boolean(m.matchedUser)).length;
+      if (matchedCount === 0) {
+        setLocketContactsError(
+          'Chưa thấy liên hệ nào trong Danh bạ Google đã đăng nhập An Niên. Hãy đăng nhập An Niên trên máy Ông Bà bằng tài khoản Google đó trước nhé.'
+        );
+      }
+    } catch (err) {
+      setLocketContactsError(
+        err instanceof Error ? err.message : 'Không thể tải Danh bạ Google lúc này.'
+      );
+    } finally {
+      setLoadingLocketContacts(false);
+    }
   };
 
   const stopVoicePreview = () => {
@@ -574,15 +651,18 @@ export const FamilyView: React.FC = () => {
       voiceChunksRef.current = [];
       voiceCancelledRef.current = false;
 
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : '';
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
 
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const recorderOptions: MediaRecorderOptions = { audioBitsPerSecond: 24000 };
+      if (mimeType) recorderOptions.mimeType = mimeType;
+
+      const recorder = new MediaRecorder(stream, recorderOptions);
 
       voiceRecorderRef.current = recorder;
       recorder.ondataavailable = (ev) => {
@@ -613,7 +693,12 @@ export const FamilyView: React.FC = () => {
 
         setIsTranscribingVoice(true);
         try {
-          const dataUrl = await blobToDataUrl(blob);
+          let dataUrl = '';
+          try {
+            dataUrl = await blobToLiveLocketAudioDataUrl(blob);
+          } catch {
+            dataUrl = await blobToDataUrl(blob);
+          }
           setRecordedVoice({ audioUrl: dataUrl, durationSec });
 
           // Auto-transcribe via Gemini so caption can accompany the voice smoothly
@@ -748,14 +833,52 @@ export const FamilyView: React.FC = () => {
     }
   };
 
+  const activeLocketTarget: LocketRecipientTarget = useMemo(() => {
+    if (
+      appMode === 'real' &&
+      locketRecipientMode !== 'shared_account' &&
+      selectedRecipient?.uid
+    ) {
+      return {
+        mode: 'two_accounts',
+        recipientUid: selectedRecipient.uid,
+        recipientName: selectedRecipient.displayName,
+        recipientAvatar: selectedRecipient.avatar,
+      };
+    }
+    return {
+      mode: 'shared_account',
+      recipientName: 'Máy Ông Bà (Chung 1 tài khoản)',
+    };
+  }, [appMode, locketRecipientMode, selectedRecipient]);
+
+  const activeLocketTargetLabel =
+    activeLocketTarget.mode === 'two_accounts'
+      ? activeLocketTarget.recipientName || elderShortName
+      : appMode === 'demo'
+        ? elderShortName
+        : 'Máy Ông Bà (Chung 1 tài khoản)';
+
   const handleSendLocket = (e: React.FormEvent) => {
     e.preventDefault();
     if (isRecordingVoice) {
       showToast('Hãy bấm “Dừng & Lưu” ghi âm trước khi gửi nhé', 'default');
       return;
     }
-    if (!caption.trim() && !recordedVoice) {
-      showToast(`Vui lòng nhập lời nhắn hoặc ghi âm voice gửi ${elderShortName}`, 'default');
+    if (compressingPhoto) {
+      showToast('Đang tối ưu tốc độ ảnh, chờ trong giây lát nhé...', 'default');
+      return;
+    }
+    if (!selectedPhotoUrl && !caption.trim() && !recordedVoice) {
+      showToast(`Vui lòng chụp/chọn ảnh, viết lời nhắn hoặc ghi âm gửi ${activeLocketTargetLabel}`, 'default');
+      return;
+    }
+    if (
+      appMode === 'real' &&
+      locketRecipientMode !== 'shared_account' &&
+      !selectedRecipient?.uid
+    ) {
+      showToast('Vui lòng chọn 1 người nhận hoặc chuyển sang chế độ Chung 1 tài khoản', 'default');
       return;
     }
     stopVoicePreview();
@@ -773,7 +896,8 @@ export const FamilyView: React.FC = () => {
           ? activeFamilyAvatar
           : ASSETS.avatarAn
         : activeFamilyAvatar,
-      recordedVoice ?? undefined
+      recordedVoice ?? undefined,
+      activeLocketTarget
     );
     setCaption('');
     setSelectedPhotoUrl('');
@@ -1016,6 +1140,30 @@ export const FamilyView: React.FC = () => {
                 {bookingAlertCount > 0 && (
                   <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#3D6B59] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
                     {bookingAlertCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('chat')}
+                className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between gap-2 text-sm font-bold transition-colors ${
+                  tab === 'chat'
+                    ? 'bg-[#1F1C19] text-[#FFFDFA]'
+                    : 'text-[#5A534B] hover:text-[#1F1C19] hover:bg-[#F5EFE6]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <MessageCircle
+                    className={`w-4 h-4 shrink-0 ${
+                      tab === 'chat' ? 'text-[#D8B986]' : 'text-[#8B7355]'
+                    }`}
+                  />
+                  <span className="truncate">Trò chuyện</span>
+                </span>
+                {unreadDirectChatCount > 0 && (
+                  <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#B85A32] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
+                    {unreadDirectChatCount}
                   </span>
                 )}
               </button>
@@ -2389,16 +2537,215 @@ export const FamilyView: React.FC = () => {
                 <div>
                   <h2 className="text-base font-extrabold text-[#1F1C19] flex items-center gap-2">
                     <Camera className="w-5 h-5 text-[#B85A32]" />
-                    <span>Gửi ảnh &amp; lời nhắn lên Locket {elderShortName}</span>
+                    <span>Locket Thời Gian Thực · Gửi ảnh tức thì</span>
                   </h2>
                   <p className="text-xs text-[#5A534B] mt-0.5">
-                    Lưu khoảnh khắc &amp; lời nhắn thoại (voice) của gia đình ngay trong Locket An Niên
+                    Ảnh được nén siêu nhẹ &amp; bật ngay toàn màn hình kèm chuông nhẹ trên máy Ông Bà
                   </p>
                 </div>
 
-                {/* Real photo upload dropzone */}
+                {/* Real-Time Delivery Mode & Recipient Picker (1 Shared Account / Connected Friends / Google Contacts) */}
+                {appMode === 'real' && (
+                  <div className="rounded-xl bg-[#FAF6EE] border border-[#E5DDD0] p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#1F1C19]">
+                        Gửi Locket tới ai?
+                      </span>
+                      <span className="text-[11px] font-bold text-[#3D6B59] truncate max-w-[200px]">
+                        {activeLocketTargetLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EFE9DF] rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setLocketRecipientMode('shared_account')}
+                        className={`min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                          locketRecipientMode === 'shared_account'
+                            ? 'bg-[#1F1C19] text-white shadow-xs'
+                            : 'text-[#5A534B] hover:text-[#1F1C19]'
+                        }`}
+                      >
+                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Chung 1 TK</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocketRecipientMode('connected')}
+                        className={`min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                          locketRecipientMode === 'connected'
+                            ? 'bg-[#1F1C19] text-white shadow-xs'
+                            : 'text-[#5A534B] hover:text-[#1F1C19]'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Người thân</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocketRecipientMode('google_contacts');
+                          if (locketGoogleContacts.length === 0 && !loadingLocketContacts) {
+                            void handleLoadLocketGoogleContacts();
+                          }
+                        }}
+                        className={`min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                          locketRecipientMode === 'google_contacts'
+                            ? 'bg-[#1F1C19] text-white shadow-xs'
+                            : 'text-[#5A534B] hover:text-[#1F1C19]'
+                        }`}
+                      >
+                        <Contact className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Danh bạ GG</span>
+                      </button>
+                    </div>
+
+                    {locketRecipientMode === 'shared_account' && (
+                      <p className="text-[11px] text-[#5A534B] leading-snug">
+                        Chỉ cần đăng nhập cùng 1 tài khoản Google trên máy Ông Bà (vai trò Người lớn tuổi): ảnh gửi từ máy này sẽ tự bật toàn màn hình ngay bên máy Ông Bà.
+                      </p>
+                    )}
+
+                    {locketRecipientMode === 'connected' && (
+                      <div className="space-y-2">
+                        {friends.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {friends.map((fr) => {
+                              const isPicked = selectedRecipient?.uid === fr.peerUid;
+                              return (
+                                <button
+                                  key={fr.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedRecipient({
+                                      uid: fr.peerUid,
+                                      displayName: fr.displayName,
+                                      source: 'connected',
+                                    })
+                                  }
+                                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                                    isPicked
+                                      ? 'bg-[#3D6B59] text-white border-[#3D6B59]'
+                                      : 'bg-[#FFFDFA] text-[#1F1C19] border-[#DDD4C6] hover:border-[#B85A32]'
+                                  }`}
+                                >
+                                  <span>{fr.displayName}</span>
+                                  {fr.role === 'senior' && (
+                                    <span
+                                      className={`text-[10px] font-extrabold ${
+                                        isPicked ? 'text-[#D6F5E3]' : 'text-[#B85A32]'
+                                      }`}
+                                    >
+                                      · Ông Bà
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 bg-[#FFFDFA] border border-[#E5DDD0] rounded-xl px-3 py-2">
+                            <span className="text-[11px] text-[#5A534B]">
+                              Chưa có người thân đã kết nối qua mã mời.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setConnectionsSheetOpen(true)}
+                              className="text-[11px] font-extrabold text-[#B85A32] whitespace-nowrap shrink-0 underline underline-offset-2"
+                            >
+                              Kết nối ngay
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {locketRecipientMode === 'google_contacts' && (
+                      <div className="space-y-2">
+                        {loadingLocketContacts ? (
+                          <div className="flex items-center gap-2 text-xs font-semibold text-[#5A534B] py-2">
+                            <Loader2 className="w-4 h-4 animate-spin text-[#B85A32]" />
+                            <span>Đang đối chiếu Danh bạ Google với tài khoản An Niên...</span>
+                          </div>
+                        ) : (
+                          <>
+                            {locketGoogleContacts.filter((c) => Boolean(c.matchedUser)).length >
+                            0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {locketGoogleContacts
+                                  .filter((c) => Boolean(c.matchedUser))
+                                  .map((entry) => {
+                                    const matched = entry.matchedUser!;
+                                    const isPicked = selectedRecipient?.uid === matched.uid;
+                                    return (
+                                      <button
+                                        key={entry.resourceName}
+                                        type="button"
+                                        onClick={() =>
+                                          setSelectedRecipient({
+                                            uid: matched.uid,
+                                            displayName: matched.displayName || entry.displayName,
+                                            avatar: matched.photoUrl || entry.photoUrl,
+                                            source: 'google_contacts',
+                                          })
+                                        }
+                                        className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                                          isPicked
+                                            ? 'bg-[#3D6B59] text-white border-[#3D6B59]'
+                                            : 'bg-[#FFFDFA] text-[#1F1C19] border-[#DDD4C6] hover:border-[#B85A32]'
+                                        }`}
+                                      >
+                                        <span>{matched.displayName || entry.displayName}</span>
+                                        {matched.role === 'senior' && (
+                                          <span
+                                            className={`text-[10px] font-extrabold ${
+                                              isPicked ? 'text-[#D6F5E3]' : 'text-[#B85A32]'
+                                            }`}
+                                          >
+                                            · Ông Bà
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                              </div>
+                            ) : null}
+
+                            {locketContactsError && (
+                              <p className="text-[11px] text-[#9D4925] bg-[#FDF2EC] border border-[#ECCAB9] rounded-lg px-2.5 py-2 leading-snug">
+                                {locketContactsError}
+                              </p>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => void handleLoadLocketGoogleContacts()}
+                              className="min-h-[36px] px-3 rounded-lg bg-[#FFFDFA] hover:bg-[#F3ECE0] border border-[#DDD4C6] text-[#1F1C19] text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 text-[#B85A32]" />
+                              <span>
+                                {contactsAccessToken
+                                  ? 'Tải lại Danh bạ Google'
+                                  : 'Kết nối & Chọn từ Danh bạ Google'}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Real photo capture & high-speed compressed upload */}
                 <div>
-                  {selectedPhotoUrl ? (
+                  {compressingPhoto ? (
+                    <div className="rounded-xl border border-[#E5DDD0] bg-[#FAF6EE] py-8 px-4 flex flex-col items-center justify-center gap-2 text-center">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#B85A32]" />
+                      <p className="text-xs font-bold text-[#1F1C19]">
+                        Đang nén ảnh siêu nhẹ để đồng bộ tức thì...
+                      </p>
+                    </div>
+                  ) : selectedPhotoUrl ? (
                     <div className="relative aspect-[16/10] w-full rounded-xl overflow-hidden bg-[#EFE9DF] border border-[#E5DDD0]">
                       <SafeImage
                         src={selectedPhotoUrl}
@@ -2436,25 +2783,48 @@ export const FamilyView: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <label className="cursor-pointer flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#DDD4C6] hover:border-[#B85A32] bg-[#FAF6EE] hover:bg-[#F8ECE5]/60 px-4 py-6 text-center transition-colors">
-                      <div className="w-11 h-11 rounded-full bg-[#FFFDFA] border border-[#E5DDD0] flex items-center justify-center text-[#B85A32] shadow-2xs">
-                        <Upload className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-extrabold text-[#1F1C19]">
-                          Tải ảnh thật của gia đình từ thiết bị
-                        </p>
-                        <p className="text-[11px] text-[#8B7355] mt-0.5">
-                          Không bắt buộc · Có thể chỉ gửi lời nhắn &amp; voice
-                        </p>
-                      </div>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handlePhotoUpload}
-                        className="hidden"
-                      />
-                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="cursor-pointer flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#DFBFA9] hover:border-[#B85A32] bg-[#FDF5EE] hover:bg-[#F9EAE0] px-3 py-5 text-center transition-colors">
+                        <div className="w-10 h-10 rounded-full bg-[#B85A32] text-white flex items-center justify-center shadow-2xs">
+                          <Camera className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <p className="text-xs font-extrabold text-[#1F1C19]">
+                            Chụp ảnh ngay
+                          </p>
+                          <p className="text-[11px] text-[#8B7355] mt-0.5">
+                            Mở camera gửi tức thì
+                          </p>
+                        </div>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handlePhotoUpload}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <label className="cursor-pointer flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#DDD4C6] hover:border-[#B85A32] bg-[#FAF6EE] hover:bg-[#F8ECE5]/60 px-3 py-5 text-center transition-colors">
+                        <div className="w-10 h-10 rounded-full bg-[#FFFDFA] border border-[#E5DDD0] flex items-center justify-center text-[#B85A32] shadow-2xs">
+                          <Upload className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <p className="text-xs font-extrabold text-[#1F1C19]">
+                            Chọn từ thư viện
+                          </p>
+                          <p className="text-[11px] text-[#8B7355] mt-0.5">
+                            Tự nén siêu nhẹ &lt; 180KB
+                          </p>
+                        </div>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handlePhotoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
                   )}
                 </div>
 
@@ -2647,19 +3017,19 @@ export const FamilyView: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={isRecordingVoice || isTranscribingVoice}
+                  disabled={isRecordingVoice || isTranscribingVoice || compressingPhoto}
                   className="w-full min-h-[48px] rounded-xl bg-[#B85A32] hover:bg-[#9D4925] disabled:opacity-60 active:scale-[0.99] transition-all text-white text-sm font-bold flex items-center justify-center gap-2"
                 >
-                  <Send className="w-4 h-4" />
-                  <span>
+                  <Send className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
                     {recordedVoice
-                      ? `Gửi ảnh & Voice lên Locket ${elderShortName}`
-                      : `Gửi lên Locket ${elderShortName}`}
+                      ? `Đẩy ảnh & Voice tức thì → ${activeLocketTargetLabel}`
+                      : `Đẩy Locket tức thì → ${activeLocketTargetLabel}`}
                   </span>
                 </button>
               </form>
 
-              {/* Recently sent Locket moments with playable family voice */}
+              {/* Recently sent Locket moments with live read status & instant Elder voice replies */}
               {locketPosts.length > 0 && (
                 <section className="card-elevated rounded-2xl p-4 space-y-3">
                   <div className="flex items-center justify-between">
@@ -2672,54 +3042,114 @@ export const FamilyView: React.FC = () => {
                   </div>
 
                   <div className="space-y-2.5">
-                    {locketPosts.slice(0, 2).map((post) => {
+                    {locketPosts.slice(0, 4).map((post) => {
                       const isPlayingSent = playingSentPostId === post.id;
+                      const latestReply = post.replies?.[0];
                       return (
                         <div
                           key={post.id}
-                          className="flex items-start gap-3 p-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5DDD0]"
+                          className="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5DDD0] space-y-2.5"
                         >
-                          <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-[#E5DDD0]">
-                            <SafeImage
-                              src={resolveLocketPostPhoto(post)}
-                              alt={post.senderName}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-[#1F1C19] truncate">
-                                {post.senderName} · {post.createdAt}
-                              </span>
-                              {post.voiceAudioUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handlePlaySentPostVoice(post.id, post.voiceAudioUrl)
-                                  }
-                                  className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
-                                    isPlayingSent
-                                      ? 'bg-[#1F1C19] text-white'
-                                      : 'bg-[#F8ECE5] text-[#9D4925] border border-[#E6C5B3]'
-                                  }`}
-                                >
-                                  {isPlayingSent ? (
-                                    <Square className="w-3 h-3 fill-current" />
-                                  ) : (
-                                    <Volume2 className="w-3 h-3" />
-                                  )}
-                                  <span className="tabular-nums">
-                                    {isPlayingSent
-                                      ? 'Đang phát'
-                                      : `Voice ${post.voiceDurationSec ?? 3}s`}
+                          <div className="flex items-start gap-3">
+                            <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-[#E5DDD0]">
+                              <SafeImage
+                                src={resolveLocketPostPhoto(post)}
+                                alt={post.senderName}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-[#1F1C19] truncate">
+                                  {post.senderName} · {post.createdAt}
+                                </span>
+                                {post.voiceAudioUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handlePlaySentPostVoice(post.id, post.voiceAudioUrl)
+                                    }
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                                      isPlayingSent
+                                        ? 'bg-[#1F1C19] text-white'
+                                        : 'bg-[#F8ECE5] text-[#9D4925] border border-[#E6C5B3]'
+                                    }`}
+                                  >
+                                    {isPlayingSent ? (
+                                      <Square className="w-3 h-3 fill-current" />
+                                    ) : (
+                                      <Volume2 className="w-3 h-3" />
+                                    )}
+                                    <span className="tabular-nums">
+                                      {isPlayingSent
+                                        ? 'Đang phát'
+                                        : `Voice ${post.voiceDurationSec ?? 3}s`}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#4A433C] line-clamp-2 leading-snug">
+                                {post.caption}
+                              </p>
+
+                              {post.isLiveSync && (
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px]">
+                                  <span className="font-semibold text-[#8B7355]">
+                                    {post.deliveryMode === 'two_accounts'
+                                      ? `Tới: ${post.recipientName || 'Ông Bà'}`
+                                      : 'Chung 1 tài khoản'}
                                   </span>
-                                </button>
+                                  {post.seenByRecipientAtMs && post.seenByRecipientAtMs > 0 ? (
+                                    <span className="inline-flex items-center gap-1 font-bold text-[#2E7D32] tabular-nums">
+                                      <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        Ông Bà đã xem lúc {post.seenByRecipientLabel || 'vừa xong'}
+                                      </span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-[#7D756B]">
+                                      <Check className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Đã đẩy tức thì · Chờ Ông Bà mở xem</span>
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
-                            <p className="text-xs text-[#4A433C] line-clamp-2 leading-snug">
-                              {post.caption}
-                            </p>
                           </div>
+
+                          {/* Real-time Elder voice reply playback right on the sent Locket card */}
+                          {latestReply && (
+                            <div className="rounded-lg bg-[#EEF6F0] border border-[#C9DFCE] px-2.5 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-extrabold text-[#2E7D32] truncate">
+                                  {latestReply.senderName} trả lời · {latestReply.createdAt}
+                                </p>
+                                <p className="text-xs text-[#231F1C] line-clamp-2 leading-snug mt-0.5">
+                                  “{latestReply.transcript}”
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handlePlayVoiceReply(latestReply)}
+                                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                                  playingReplyId === latestReply.id
+                                    ? 'bg-[#1F1C19] text-white'
+                                    : 'bg-[#2E7D32] hover:bg-[#256628] text-white'
+                                }`}
+                              >
+                                {playingReplyId === latestReply.id ? (
+                                  <Square className="w-3 h-3 fill-current" />
+                                ) : (
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                )}
+                                <span className="tabular-nums">
+                                  {playingReplyId === latestReply.id
+                                    ? 'Đang phát'
+                                    : `Nghe (${latestReply.durationSec}s)`}
+                                </span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -3385,15 +3815,17 @@ export const FamilyView: React.FC = () => {
             </SkeletonContentSwap>
           </div>
         )}
+
+        {tab === 'chat' && <DirectChatHub currentRole="family" />}
         </AnimatedTabPanel>
         </div>
       </div>
 
-      {/* Bottom Tab Bar (3 focused family care tabs — Mobile / Phone frame only) */}
+      {/* Bottom Tab Bar (4 focused family care tabs — Mobile / Phone frame only) */}
       {!isDesktopLayout && (
       <nav
         aria-label="Điều hướng Con cháu"
-        className="absolute inset-x-0 bottom-0 bg-[#FFFDFA]/95 backdrop-blur-md border-t border-[#E5DDD0] grid grid-cols-3 h-16 px-2"
+        className="absolute inset-x-0 bottom-0 bg-[#FFFDFA]/95 backdrop-blur-md border-t border-[#E5DDD0] grid grid-cols-4 h-16 px-1"
       >
         <button
           type="button"
@@ -3435,7 +3867,7 @@ export const FamilyView: React.FC = () => {
             />
           )}
           <MessageSquareHeart className="w-5 h-5 stroke-[1.75]" />
-          <span className="text-[11px] font-bold whitespace-nowrap">Locket & Nhắc</span>
+          <span className="text-[11px] font-bold whitespace-nowrap">Locket</span>
         </button>
 
         <button
@@ -3460,7 +3892,32 @@ export const FamilyView: React.FC = () => {
               </span>
             )}
           </div>
-          <span className="text-[11px] font-bold whitespace-nowrap">Bạn đồng hành</span>
+          <span className="text-[11px] font-bold whitespace-nowrap">Đồng hành</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('chat')}
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors ${
+            tab === 'chat' ? 'text-[#B85A32]' : 'text-[#7D756B] hover:text-[#1F1C19]'
+          }`}
+        >
+          {tab === 'chat' && (
+            <motion.span
+              layoutId="family-tab-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 w-8 h-0.5 rounded-full bg-[#B85A32]"
+            />
+          )}
+          <div className="relative">
+            <MessageCircle className="w-5 h-5 stroke-[1.75]" />
+            {unreadDirectChatCount > 0 && (
+              <span className="absolute -top-1 -right-2.5 min-w-[16px] px-1 rounded bg-[#B85A32] text-white text-[9px] font-bold leading-tight text-center tabular-nums">
+                {unreadDirectChatCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] font-bold whitespace-nowrap">Trò chuyện</span>
         </button>
       </nav>
       )}
