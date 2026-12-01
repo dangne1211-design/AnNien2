@@ -1,0 +1,281 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  /* Baoyu Warm Editorial Palette (Ivory Paper · Sumi Ink · Terracotta Copper · Botanical Sage) */
+  --color-cream: #F6F2EA;
+  --color-cream-soft: #EFE9DF;
+  --color-paper: #FFFDFA;
+  --color-champagne: #E5DDD0;
+  --color-gold: #A6834B;
+  --color-ink: #1F1C19;
+  --color-ink-muted: #5A534B;
+  --color-warm: #B85A32;
+  --color-warm-dark: #9D4925;
+  --color-safe: #3D6B59;
+  --color-safe-soft: #EEF4F1;
+  --color-sos: #B92B27;
+  --color-sos-soft: #FBF0EF;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+    background-color: #F6F2EA;
+    color: #1F1C19;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: none;
+  }
+
+  @media (min-width: 640px) {
+    html,
+    body {
+      background-color: #EAE3D7;
+    }
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #A6834B;
+    outline-offset: 2px;
+  }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.font-editorial,
+.font-serif-editorial {
+  font-family: "Playfair Display", Georgia, serif;
+  text-wrap: balance;
+}
+
+/* Warm Archival Studio Canvas for Desktop Phone Presentation */
+.luxury-canvas {
+  background:
+    radial-gradient(ellipse 66% 52% at 50% 42%, rgba(255, 253, 249, 0.92) 0%, rgba(243, 237, 228, 0.52) 56%, transparent 100%),
+    radial-gradient(circle at 16% 12%, rgba(255, 255, 255, 0.68), transparent 44%),
+    radial-gradient(circle at 86% 88%, rgba(184, 90, 50, 0.06), transparent 48%),
+    linear-gradient(180deg, #EFEAE0 0%, #E5DDD0 100%);
+}
+
+/* Baoyu Editorial Hairline Paper Surface (Single-elevation, zero heavy AI drop shadow) */
+.card-elevated {
+  background-color: #FFFDFA;
+  border: 1px solid #E5DDD0;
+  box-shadow: 0 2px 10px -6px rgba(31, 28, 25, 0.06);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease;
+}
+
+.baoyu-paper-surface {
+  background-color: #F6F2EA;
+}
+
+.baoyu-hairline {
+  border-color: #E5DDD0;
+}
+
+.baoyu-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #8B7355;
+}
+
+/* Phản hồi nhấn nhẹ mượt mà, tôn trọng nhịp chạm di động (<= 160ms) */
+button:not(:disabled) {
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease,
+    box-shadow 160ms ease;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.982);
+}
+
+/* Ẩn thanh cuộn trong khung điện thoại nhưng vẫn cuộn mượt */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+   Senior Accessibility Controls (Scoped exclusively to SeniorView)
+   ============================================================================ */
+
+.senior-root[data-senior-scale="large"] {
+  --senior-scale: 1.13;
+}
+
+.senior-root[data-senior-scale="xlarge"] {
+  --senior-scale: 1.25;
+}
+
+.senior-root[data-senior-scale="large"] .text-xs,
+.senior-root[data-senior-scale="xlarge"] .text-xs {
+  font-size: calc(0.75rem * var(--senior-scale));
+  line-height: 1.45;
+}
+
+.senior-root[data-senior-scale="large"] .text-sm,
+.senior-root[data-senior-scale="xlarge"] .text-sm {
+  font-size: calc(0.875rem * var(--senior-scale));
+  line-height: 1.45;
+}
+
+.senior-root[data-senior-scale="large"] .text-base,
+.senior-root[data-senior-scale="xlarge"] .text-base {
+  font-size: calc(1rem * var(--senior-scale));
+  line-height: 1.45;
+}
+
+.senior-root[data-senior-scale="large"] .text-lg,
+.senior-root[data-senior-scale="xlarge"] .text-lg {
+  font-size: calc(1.125rem * var(--senior-scale));
+  line-height: 1.4;
+}
+
+.senior-root[data-senior-scale="large"] .text-xl,
+.senior-root[data-senior-scale="xlarge"] .text-xl {
+  font-size: calc(1.25rem * var(--senior-scale));
+  line-height: 1.35;
+}
+
+.senior-root[data-senior-scale="large"] .text-2xl,
+.senior-root[data-senior-scale="xlarge"] .text-2xl {
+  font-size: calc(1.5rem * var(--senior-scale));
+  line-height: 1.28;
+}
+
+.senior-root[data-senior-scale="large"] .text-\[19px\],
+.senior-root[data-senior-scale="xlarge"] .text-\[19px\] {
+  font-size: calc(19px * var(--senior-scale));
+}
+
+.senior-root[data-senior-scale="large"] .text-\[20px\],
+.senior-root[data-senior-scale="xlarge"] .text-\[20px\] {
+  font-size: calc(20px * var(--senior-scale));
+}
+
+.senior-root[data-senior-scale="large"] .text-\[22px\],
+.senior-root[data-senior-scale="xlarge"] .text-\[22px\] {
+  font-size: calc(22px * var(--senior-scale));
+}
+
+.senior-root[data-senior-scale="large"] .text-\[23px\],
+.senior-root[data-senior-scale="xlarge"] .text-\[23px\] {
+  font-size: calc(23px * var(--senior-scale));
+}
+
+.senior-root[data-senior-scale="large"] .text-\[24px\],
+.senior-root[data-senior-scale="xlarge"] .text-\[24px\] {
+  font-size: calc(24px * var(--senior-scale));
+}
+
+/* High Contrast Theme (WCAG AAA legibility for low vision) */
+.senior-root[data-senior-theme="contrast"] {
+  background-color: #FFFFFF;
+  color: #0A0908;
+}
+
+.senior-root[data-senior-theme="contrast"] .card-elevated {
+  background-color: #FFFFFF;
+  border: 2px solid #1C1A18;
+  box-shadow: none;
+}
+
+.senior-root[data-senior-theme="contrast"] .senior-muted-text,
+.senior-root[data-senior-theme="contrast"] .text-\[\#5A534B\],
+.senior-root[data-senior-theme="contrast"] .text-\[\#615A52\],
+.senior-root[data-senior-theme="contrast"] .text-\[\#5A5248\],
+.senior-root[data-senior-theme="contrast"] .text-\[\#6B6257\],
+.senior-root[data-senior-theme="contrast"] .text-\[\#8A7152\],
+.senior-root[data-senior-theme="contrast"] .text-\[\#8B7355\] {
+  color: #24211E;
+}
+
+/* Warm Anti-Glare Night Mode (Reduced blue light for evening comfort) */
+.senior-root[data-senior-theme="night"] {
+  background-color: #171513;
+  color: #F4EEE5;
+}
+
+.senior-root[data-senior-theme="night"] .card-elevated {
+  background-color: #231F1B;
+  border: 1px solid #3A332C;
+  color: #F4EEE5;
+  box-shadow: 0 8px 22px -14px rgba(0, 0, 0, 0.55);
+}
+
+.senior-root[data-senior-theme="night"] .senior-surface-soft {
+  background-color: #2B2621;
+  border-color: #413931;
+  color: #F4EEE5;
+}
+
+.senior-root[data-senior-theme="night"] .senior-ink,
+.senior-root[data-senior-theme="night"] .card-elevated .text-\[\#1F1C19\],
+.senior-root[data-senior-theme="night"] .card-elevated .text-\[\#231F1C\] {
+  color: #F4EEE5;
+}
+
+.senior-root[data-senior-theme="night"] .senior-muted-text,
+.senior-root[data-senior-theme="night"] .text-\[\#5A534B\],
+.senior-root[data-senior-theme="night"] .text-\[\#615A52\],
+.senior-root[data-senior-theme="night"] .text-\[\#5A5248\],
+.senior-root[data-senior-theme="night"] .text-\[\#6B6257\],
+.senior-root[data-senior-theme="night"] .text-\[\#8A7152\],
+.senior-root[data-senior-theme="night"] .text-\[\#8B7355\] {
+  color: #CCC2B4;
+}
+
+.senior-root[data-senior-theme="night"] .senior-bottom-fade {
+  background: linear-gradient(to top, #171513 62%, rgba(23, 21, 19, 0));
+}
+
+/* ============================================================================
+   Dedicated Desktop Workspace Multi-Column Grid (Only when Desktop Mode active)
+   ============================================================================ */
+@media (min-width: 1024px) {
+  [data-layout="desktop"] .desktop-bento-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  [data-layout="desktop"] .desktop-bento-grid > * {
+    margin-top: 0 !important;
+  }
+
+  [data-layout="desktop"] .desktop-bento-span-2 {
+    grid-column: 1 / -1;
+  }
+}
+

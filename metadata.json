@@ -1,0 +1,10 @@
+{
+  "name": "Remix An Niên 2",
+  "description": "Nền tảng kết nối chăm sóc tinh thần và bạn đồng hành cho người cao tuổi tại Việt Nam.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

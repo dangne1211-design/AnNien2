@@ -1,0 +1,833 @@
+/* ==========================================================================
+   AN NIÊN — GIAO DIỆN 4 VAI TRÒ & THÀNH PHẦN CHI TIẾT (Thuần CSS3)
+   1. Người cao tuổi · 2. Con cháu · 3. CTV Sinh viên · 4. Quản trị
+   ========================================================================== */
+
+.screen-viewport {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.role-view {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.role-view.is-active {
+  display: flex;
+}
+
+.scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  scrollbar-width: none;
+}
+
+.scroll-body::-webkit-scrollbar {
+  display: none;
+}
+
+.subtab-pane {
+  display: none;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.subtab-pane.is-active {
+  display: flex;
+}
+
+/* ==========================================================================
+   SHARED CARDS, HEADERS, BADGES & BUTTONS
+   ========================================================================== */
+
+.screen-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+  margin-bottom: 2px;
+}
+
+.screen-title {
+  font-family: var(--font-editorial);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.22;
+  color: var(--ink-primary);
+}
+
+.screen-sub {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+.card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xl);
+  padding: 15px;
+  box-shadow: var(--shadow-card);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.phone-screen[data-senior-theme="contrast"] .card {
+  border-width: 2px;
+}
+
+.card--dark {
+  background: linear-gradient(155deg, #2b2520 0%, #1c1815 100%);
+  border-color: #3d342c;
+  color: #faf9f6;
+}
+
+.card--soft {
+  background: var(--surface-soft);
+  box-shadow: none;
+}
+
+.card--sos-alert {
+  background: var(--sos-soft);
+  border: 1.5px solid var(--sos-red);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+.card-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.card--dark .card-title {
+  color: #faf9f6;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.tag--safe {
+  background: var(--safe-soft);
+  color: var(--safe-green);
+}
+
+.tag--warm {
+  background: var(--accent-warm-soft);
+  color: var(--accent-warm-deep);
+}
+
+.tag--gold {
+  background: var(--accent-gold-soft);
+  color: var(--accent-gold);
+}
+
+.tag--sos {
+  background: var(--sos-soft);
+  color: var(--sos-red);
+}
+
+.tag--info {
+  background: var(--info-soft);
+  color: var(--info-blue);
+}
+
+.tag--dark-gold {
+  background: rgba(245, 198, 137, 0.16);
+  color: #f5c689;
+  border: 1px solid rgba(245, 198, 137, 0.3);
+}
+
+.btn {
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.btn--block {
+  width: 100%;
+}
+
+.btn--primary {
+  background: #231f1c;
+  color: #faf9f6;
+}
+
+.btn--safe {
+  background: var(--safe-green);
+  color: #ffffff;
+}
+
+.btn--safe-soft {
+  background: var(--safe-soft);
+  color: var(--safe-green);
+  border-color: var(--safe-border);
+}
+
+.btn--warm {
+  background: var(--accent-warm-deep);
+  color: #ffffff;
+}
+
+.btn--sos {
+  background: var(--sos-red);
+  color: #ffffff;
+}
+
+.btn--outline {
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
+
+.btn--sm {
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: 12px;
+  border-radius: 11px;
+}
+
+.header-chip {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-card);
+}
+
+/* ==========================================================================
+   BOTTOM NAVIGATION BAR (SHARED ACROSS ALL 4 ROLES)
+   ========================================================================== */
+
+.bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 7px 10px 4px;
+  background: var(--surface-card);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.nav-btn {
+  min-height: 46px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.nav-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.nav-btn.is-active {
+  color: var(--accent-warm-deep);
+  background: var(--accent-warm-soft);
+}
+
+/* ==========================================================================
+   ROLE 1: NGƯỜI CAO TUỔI (SCALED TYPOGRAPHY + SPACIOUS 2×2 PILLBOX)
+   ========================================================================== */
+
+.role-senior .scroll-body {
+  padding: 16px 20px 26px;
+  gap: 20px;
+}
+
+.role-senior .card {
+  padding: 20px;
+  border-radius: 26px;
+}
+
+.role-senior .screen-title {
+  font-size: calc(24px * var(--senior-scale));
+}
+
+.role-senior .card-title {
+  font-size: calc(16.5px * var(--senior-scale));
+}
+
+.role-senior .screen-sub,
+.role-senior .pill-desc,
+.role-senior .meta-text {
+  font-size: calc(13.5px * var(--senior-scale));
+}
+
+.role-senior .pill-name,
+.role-senior .btn {
+  font-size: calc(15px * var(--senior-scale));
+}
+
+.role-senior .btn {
+  min-height: 54px;
+  border-radius: 18px;
+}
+
+/* Spacious 2×2 Pillbox Compartment Tabs */
+.session-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.session-tab {
+  min-height: 66px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  border: 2px solid var(--border-subtle);
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.session-tab__time {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.88;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-tab.is-done {
+  border-color: var(--safe-border);
+  background: var(--safe-soft);
+  color: var(--safe-green);
+}
+
+.session-tab.is-active {
+  background: var(--ink-primary);
+  color: var(--surface-page);
+  border-color: var(--ink-primary);
+}
+
+/* Pure CSS Pill Illustrations */
+.pill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pill-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 15px;
+  border-radius: 18px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.pill-visual-slot {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.pill-shape {
+  display: inline-block;
+  box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.14), 0 2px 5px rgba(0, 0, 0, 0.1);
+}
+
+.pill-shape--round-white {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #ffffff, #e6e0d6);
+  border: 1px solid #cfc6b8;
+  position: relative;
+}
+
+.pill-shape--round-white::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  height: 1.5px;
+  background: rgba(97, 90, 82, 0.36);
+}
+
+.pill-shape--capsule-amber {
+  width: 28px;
+  height: 14px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, #ff8a5b 0% 50%, #f9ebd8 50% 100%);
+  border: 1px solid rgba(168, 92, 54, 0.35);
+}
+
+.pill-shape--oval-blue {
+  width: 26px;
+  height: 15px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(145deg, #cfe5ff, #8ab7ef);
+  border: 1px solid rgba(29, 95, 167, 0.35);
+}
+
+.pill-shape--round-yellow {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #fff1b8, #eab84b);
+  border: 1px solid rgba(154, 108, 22, 0.35);
+}
+
+.pill-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.pill-name {
+  font-weight: 800;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.pill-desc {
+  color: var(--ink-muted);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.pill-actions-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+/* Quick Two-Column Actions */
+.quick-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.senior-big-tile {
+  min-height: 62px;
+  padding: 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: calc(13.5px * var(--senior-scale));
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: var(--shadow-card);
+}
+
+.senior-big-tile--sos {
+  background: var(--sos-red);
+  border-color: var(--sos-red);
+  color: #ffffff;
+}
+
+/* Locket Moment Card */
+.moment-banner {
+  border-radius: 16px;
+  padding: 16px;
+  background: linear-gradient(135deg, #f5e6d3 0%, #f1d3b3 52%, #e6b891 100%);
+  color: #2c2017;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.moment-caption {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.moment-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+/* ==========================================================================
+   ROLE 2: CON CHÁU (FAMILY OVERVIEW, SYNCED PILLBOX, BOOKING CALCULATOR)
+   ========================================================================== */
+
+.metrics-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.metric-box {
+  padding: 11px 10px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.metric-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.metric-value {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-session-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.sync-session-card {
+  padding: 11px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sync-session-card.is-done {
+  background: var(--safe-soft);
+  border-color: var(--safe-border);
+}
+
+/* Form Elements */
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.field-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.field-input,
+.field-select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+
+.field-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Price Breakdown Strip */
+.price-box {
+  padding: 12px;
+  border-radius: 15px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.price-row--total {
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-strong);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+/* ==========================================================================
+   ROLE 3: CTV SINH VIÊN (TIER RANK CARD + TRANSPARENT SHIFT PAYOUT STRIP)
+   ========================================================================== */
+
+.progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin: 8px 0 6px;
+}
+
+.progress-track--light {
+  background: var(--border-subtle);
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, #f5c689, #ff8a5b);
+  transition: width 300ms var(--ease-smooth);
+}
+
+.progress-fill--safe {
+  background: linear-gradient(90deg, #43a047, #2e7d32);
+}
+
+.shift-payout-strip {
+  margin: 10px 0 12px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--accent-gold-soft);
+  border: 1px solid rgba(176, 131, 71, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.payout-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.payout-cell-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.payout-cell-value {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.payout-cell-value--accent {
+  color: var(--safe-green);
+}
+
+.payout-note {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(176, 131, 71, 0.35);
+}
+
+.tier-ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tier-row {
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tier-row.is-current {
+  background: var(--accent-gold-soft);
+  border-color: var(--accent-gold);
+}
+
+/* ==========================================================================
+   ROLE 4: QUẢN TRỊ ADMIN (KPI GRID + APPROVAL QUEUE)
+   ========================================================================== */
+
+.kpi-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+}
+
+.kpi-card {
+  padding: 13px;
+  border-radius: 17px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.kpi-value {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-item {
+  padding: 12px;
+  border-radius: 15px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.queue-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   AVATAR & OPTION PILLS (USED IN SETTINGS SHEET)
+   ========================================================================== */
+
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #ffe3d3, #f3c2a0);
+  color: #7c3515;
+  font-size: 14px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.avatar--sage {
+  background: linear-gradient(145deg, #dcf2df, #b4dfba);
+  color: #1d5721;
+}
+
+.option-seg-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.seg-btn {
+  min-height: 44px;
+  padding: 8px 6px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--surface-soft);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.seg-btn.is-active {
+  background: #231f1c;
+  color: #faf9f6;
+  border-color: #231f1c;
+}
+
+.phone-screen[data-senior-theme="night"] .seg-btn.is-active {
+  background: #f5c689;
+  color: #191613;
+  border-color: #f5c689;
+}
+
+.divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 10px 0;
+}

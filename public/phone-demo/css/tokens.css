@@ -1,0 +1,195 @@
+/* ==========================================================================
+   AN NIÊN — DESIGN TOKENS & THEME SYSTEM (Thuần CSS3)
+   Chuẩn khung điện thoại Flagship 19.5:9 (393 × 852pt)
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-editorial: "Playfair Display", Georgia, "Times New Roman", serif;
+
+  /* Flagship 19.5:9 Geometry (Concentric Corner Radii) */
+  --screen-w: 393px;
+  --screen-h: 852px;
+  --bezel-pad: 9px;
+  --rim-pad: 2.5px;
+  --phone-outer-w: 416px;
+  --phone-outer-h: 875px;
+  --phone-scale: 1;
+
+  --radius-screen: 44px;
+  --radius-bezel: 53px;     /* 44 + 9 */
+  --radius-outer: 55.5px;   /* 53 + 2.5 */
+
+  /* Radii & Spacing Scale */
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 22px;
+  --r-pill: 999px;
+
+  /* Senior Accessibility Scale (1 | 1.12 | 1.24) */
+  --senior-scale: 1;
+
+  /* Default Theme: Warm Editorial Cream (An Niên) */
+  --surface-page: #faf9f6;
+  --surface-card: #ffffff;
+  --surface-soft: #f4efe6;
+  --surface-soft-hover: #ece4d8;
+  --border-subtle: #e7dfd3;
+  --border-strong: #d8cdbe;
+
+  --ink-primary: #231f1c;
+  --ink-secondary: #4a433d;
+  --ink-muted: #615a52;
+
+  --accent-warm: #ff8a5b;
+  --accent-warm-deep: #d95d2b;
+  --accent-warm-soft: #fff1ea;
+  --accent-gold: #b08347;
+  --accent-gold-soft: #f9f2e6;
+
+  --safe-green: #2e7d32;
+  --safe-soft: #ebf5ec;
+  --safe-border: rgba(46, 125, 50, 0.28);
+
+  --sos-red: #d32f2f;
+  --sos-soft: #fdecec;
+  --sos-border: rgba(211, 47, 47, 0.28);
+
+  --info-blue: #1d5fa7;
+  --info-soft: #edf4fc;
+
+  --home-bar: rgba(35, 31, 28, 0.24);
+  --shadow-card: 0 8px 24px -12px rgba(56, 42, 28, 0.11);
+  --shadow-float: 0 18px 40px -16px rgba(35, 31, 28, 0.28);
+  --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ==========================================================================
+   SENIOR ACCESSIBILITY THEMES (Áp dụng lên toàn bộ màn hình khi ở vai Người cao tuổi)
+   ========================================================================== */
+
+.phone-screen[data-senior-theme="night"] {
+  --surface-page: #191613;
+  --surface-card: #26211d;
+  --surface-soft: #302923;
+  --surface-soft-hover: #3b332c;
+  --border-subtle: #40372f;
+  --border-strong: #55493e;
+
+  --ink-primary: #f6f0e6;
+  --ink-secondary: #e2d8ca;
+  --ink-muted: #cfc5b7;
+
+  --accent-warm-soft: rgba(255, 138, 91, 0.18);
+  --accent-gold-soft: rgba(176, 131, 71, 0.22);
+  --safe-green: #69c96f;
+  --safe-soft: rgba(46, 125, 50, 0.24);
+  --safe-border: rgba(105, 201, 111, 0.38);
+  --sos-soft: rgba(211, 47, 47, 0.26);
+  --info-blue: #89bfff;
+  --info-soft: rgba(29, 95, 167, 0.24);
+
+  --home-bar: rgba(255, 255, 255, 0.32);
+  --shadow-card: 0 10px 26px -14px rgba(0, 0, 0, 0.62);
+}
+
+.phone-screen[data-senior-theme="contrast"] {
+  --surface-page: #ffffff;
+  --surface-card: #ffffff;
+  --surface-soft: #f5f5f4;
+  --surface-soft-hover: #e7e5e4;
+  --border-subtle: #1f1d1b;
+  --border-strong: #0b0a09;
+
+  --ink-primary: #0b0a09;
+  --ink-secondary: #171513;
+  --ink-muted: #262320;
+
+  --accent-warm-deep: #b83d0f;
+  --accent-gold: #78531f;
+  --safe-green: #165e1a;
+  --safe-soft: #e6f6e7;
+  --safe-border: #165e1a;
+
+  --home-bar: rgba(11, 10, 9, 0.5);
+  --shadow-card: none;
+}
+
+/* Senior Font Scaling */
+.phone-screen[data-senior-scale="large"] {
+  --senior-scale: 1.12;
+}
+
+.phone-screen[data-senior-scale="xlarge"] {
+  --senior-scale: 1.24;
+}
+
+/* Base Reset */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  font-family: var(--font-sans);
+  background-color: #ece6dd;
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior-y: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.978);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
