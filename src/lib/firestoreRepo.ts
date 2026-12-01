@@ -446,8 +446,30 @@ export function subscribeUserWorkspaceFs(
                   ? d.voiceDurationSec
                   : undefined,
               replies: Array.isArray(d.replies) ? (d.replies as LocketVoiceReply[]) : [],
-              isFavorite: Boolean(d.isFavorite),
-              favoritedAtMs: Number(d.favoritedAtMs || 0),
+              liked: typeof d.liked === 'boolean' ? d.liked : Boolean(d.isFavorite),
+              likedBy:
+                (typeof d.liked === 'boolean' ? d.liked : Boolean(d.isFavorite)) &&
+                d.likedBy &&
+                typeof d.likedBy === 'object' &&
+                typeof (d.likedBy as Record<string, unknown>).uid === 'string' &&
+                typeof (d.likedBy as Record<string, unknown>).displayName === 'string' &&
+                ((d.likedBy as Record<string, unknown>).role === 'senior' ||
+                  (d.likedBy as Record<string, unknown>).role === 'family')
+                  ? {
+                      uid: String((d.likedBy as Record<string, unknown>).uid),
+                      displayName: String((d.likedBy as Record<string, unknown>).displayName),
+                      role: (d.likedBy as Record<string, unknown>).role as 'senior' | 'family',
+                    }
+                  : null,
+              likedAtMs:
+                (typeof d.liked === 'boolean' ? d.liked : Boolean(d.isFavorite))
+                  ? toMillis(d.likedAt) || Number(d.favoritedAtMs || 0) || null
+                  : null,
+              isFavorite: typeof d.liked === 'boolean' ? d.liked : Boolean(d.isFavorite),
+              favoritedAtMs:
+                (typeof d.liked === 'boolean' ? d.liked : Boolean(d.isFavorite))
+                  ? toMillis(d.likedAt) || Number(d.favoritedAtMs || 0)
+                  : 0,
               favoritedAtLabel: clampStr(d.favoritedAtLabel, 40),
               favoritedByRole:
                 d.favoritedByRole === 'senior' || d.favoritedByRole === 'family'
@@ -1164,6 +1186,15 @@ export async function bootstrapUserWorkspaceFs(
         favoritedAtLabel: post.isFavorite ? clampStr(post.favoritedAtLabel || 'Hôm nay', 40) : '',
         favoritedByRole: post.isFavorite ? (post.favoritedByRole || 'senior') : '',
         favoritedByName: post.isFavorite ? clampStr(post.favoritedByName || 'Ông Bà', 60) : '',
+        liked: Boolean(post.isFavorite),
+        likedBy: post.isFavorite
+          ? {
+              uid,
+              displayName: clampStr(post.favoritedByName || 'Ông Bà', 60) || 'Ông Bà',
+              role: post.favoritedByRole === 'family' ? ('family' as const) : ('senior' as const),
+            }
+          : null,
+        likedAt: post.isFavorite ? serverTimestamp() : null,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1364,6 +1395,15 @@ export async function resetOrSeedWorkspaceFs(
           favoritedAtLabel: post.isFavorite ? clampStr(post.favoritedAtLabel || 'Hôm nay', 40) : '',
           favoritedByRole: post.isFavorite ? (post.favoritedByRole || 'senior') : '',
           favoritedByName: post.isFavorite ? clampStr(post.favoritedByName || 'Ông Bà', 60) : '',
+          liked: Boolean(post.isFavorite),
+          likedBy: post.isFavorite
+            ? {
+                uid,
+                displayName: clampStr(post.favoritedByName || 'Ông Bà', 60) || 'Ông Bà',
+                role: post.favoritedByRole === 'family' ? ('family' as const) : ('senior' as const),
+              }
+            : null,
+          likedAt: post.isFavorite ? serverTimestamp() : null,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1650,6 +1690,16 @@ export async function createLocketPostFs(uid: string, post: LocketPost): Promise
       voiceAudioUrl: clampStr(post.voiceAudioUrl || '', 450000),
       voiceDurationSec: clampNum(post.voiceDurationSec, 0, 300, 0),
       replies: Array.isArray(post.replies) ? post.replies.slice(0, 30) : [],
+      liked: Boolean(post.liked ?? post.isFavorite),
+      likedBy:
+        post.liked ?? post.isFavorite
+          ? {
+              uid,
+              displayName: clampStr(post.favoritedByName || post.senderName, 60, 'Gia đình') || 'Gia đình',
+              role: post.favoritedByRole === 'senior' ? ('senior' as const) : ('family' as const),
+            }
+          : null,
+      likedAt: post.liked ?? post.isFavorite ? serverTimestamp() : null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1688,15 +1738,27 @@ export async function toggleLegacyLocketFavoriteFs(
 ): Promise<void> {
   const id = sanitizeId(postId, 'locket');
   const path = `users/${uid}/locketPosts/${id}`;
+  const nextLiked = Boolean(params.isFavorite);
+  const cleanActorName = nextLiked
+    ? clampStr(params.actorName, 60, params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình') ||
+      (params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình')
+    : '';
   try {
     await updateDoc(doc(db, 'users', uid, 'locketPosts', id), {
-      isFavorite: Boolean(params.isFavorite),
-      favoritedAtMs: params.isFavorite ? Math.max(0, Math.round(params.favoritedAtMs)) : 0,
-      favoritedAtLabel: params.isFavorite ? clampStr(params.favoritedAtLabel, 40) : '',
-      favoritedByRole: params.isFavorite ? params.actorRole : '',
-      favoritedByName: params.isFavorite
-        ? clampStr(params.actorName, 60, params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình')
-        : '',
+      isFavorite: nextLiked,
+      favoritedAtMs: nextLiked ? Math.max(0, Math.round(params.favoritedAtMs)) : 0,
+      favoritedAtLabel: nextLiked ? clampStr(params.favoritedAtLabel, 40) : '',
+      favoritedByRole: nextLiked ? params.actorRole : '',
+      favoritedByName: cleanActorName,
+      liked: nextLiked,
+      likedBy: nextLiked
+        ? {
+            uid,
+            displayName: cleanActorName,
+            role: params.actorRole,
+          }
+        : null,
+      likedAt: nextLiked ? serverTimestamp() : null,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

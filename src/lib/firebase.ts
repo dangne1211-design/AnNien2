@@ -1,6 +1,14 @@
 import { initializeApp, getApps, type FirebaseOptions } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import rawFirebaseConfig from '../../firebase-applet-config.json';
 
 // Strip empty optional keys (e.g. measurementId: "", recaptchaSiteKey: "")
@@ -44,7 +52,27 @@ export const GOOGLE_CONTACTS_SCOPES = [
   'https://www.googleapis.com/auth/user.phonenumbers.read',
 ] as const;
 
-export const db = getFirestore(app, rawFirebaseConfig.firestoreDatabaseId);
+function createOptimizedFirestore(): Firestore {
+  const dbId = rawFirebaseConfig.firestoreDatabaseId;
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        dbId
+      );
+    } catch {
+      // Fallback safely if Firestore was already initialized or IndexedDB is unavailable
+    }
+  }
+  return getFirestore(app, dbId);
+}
+
+export const db = createOptimizedFirestore();
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });

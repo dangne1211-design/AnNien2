@@ -12,6 +12,7 @@ import {
 import {
   LiveLocketDeliveryMode,
   LocketFavoriteActorRole,
+  LocketLikedBy,
   LocketPost,
   LocketVoiceReply,
 } from '../types/annhien';
@@ -181,6 +182,43 @@ export function blobToLiveLocketAudioDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+function toTimestampMs(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
+function parseLikedBy(raw: unknown): LocketLikedBy | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const uid = typeof obj.uid === 'string' ? obj.uid.trim() : '';
+  const displayName = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
+  const role: LocketFavoriteActorRole | null =
+    obj.role === 'senior' || obj.role === 'family' ? obj.role : null;
+  if (!uid || !displayName || !role) return null;
+  return { uid, displayName, role };
+}
+
+function formatClockFromMs(ms: number): string {
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    return '';
+  }
+}
+
 function mapLiveLocketDoc(d: Record<string, unknown>, id: string): LocketPost {
   const rawReplies = Array.isArray(d.replies) ? d.replies : [];
   const replies: LocketVoiceReply[] = rawReplies.map((r: Record<string, unknown>, idx) => ({
@@ -195,6 +233,24 @@ function mapLiveLocketDoc(d: Record<string, unknown>, id: string): LocketPost {
 
   const deliveryMode: LiveLocketDeliveryMode =
     d.deliveryMode === 'two_accounts' ? 'two_accounts' : 'shared_account';
+
+  const liked = typeof d.liked === 'boolean' ? d.liked : Boolean(d.isFavorite);
+  const parsedLikedBy = liked ? parseLikedBy(d.likedBy) : null;
+  const likedAtFromServer = liked ? toTimestampMs(d.likedAt) : 0;
+  const resolvedFavMs = liked ? likedAtFromServer || Number(d.favoritedAtMs || 0) : 0;
+  const resolvedFavRole: LocketFavoriteActorRole | '' = liked
+    ? parsedLikedBy?.role ||
+      (d.favoritedByRole === 'senior' || d.favoritedByRole === 'family'
+        ? d.favoritedByRole
+        : '')
+    : '';
+  const resolvedFavName = liked
+    ? parsedLikedBy?.displayName || String(d.favoritedByName || '')
+    : '';
+  const resolvedFavLabel = liked
+    ? String(d.favoritedAtLabel || '') ||
+      (resolvedFavMs ? `${formatClockFromMs(resolvedFavMs)} hôm nay` : '')
+    : '';
 
   return {
     id,
@@ -219,38 +275,69 @@ function mapLiveLocketDoc(d: Record<string, unknown>, id: string): LocketPost {
     seenByRecipientAtMs: Number(d.seenByRecipientAtMs || 0),
     seenByRecipientLabel: String(d.seenByRecipientLabel || ''),
     createdAtMs: Number(d.createdAtMs || 0),
-    isFavorite: Boolean(d.isFavorite),
-    favoritedAtMs: Number(d.favoritedAtMs || 0),
-    favoritedAtLabel: String(d.favoritedAtLabel || ''),
-    favoritedByRole:
-      d.favoritedByRole === 'senior' || d.favoritedByRole === 'family'
-        ? d.favoritedByRole
-        : '',
-    favoritedByName: String(d.favoritedByName || ''),
+    liked,
+    likedBy: parsedLikedBy,
+    likedAtMs: liked ? resolvedFavMs || null : null,
+    isFavorite: liked,
+    favoritedAtMs: resolvedFavMs,
+    favoritedAtLabel: resolvedFavLabel,
+    favoritedByRole: resolvedFavRole,
+    favoritedByName: resolvedFavName,
   };
+}
+
+export interface LiveLocketSnapshotMeta {
+  hasPendingWrites: boolean;
+  fromCache: boolean;
+}
+
+function buildLiveLocketFingerprint(items: LocketPost[]): string {
+  return items
+    .map(
+      (p) =>
+        `${p.id}:${p.liked ? 1 : 0}:${p.likedBy?.uid ?? ''}:${p.likedBy?.role ?? ''}:${p.likedAtMs ?? 0}:${p.seenByRecipientAtMs ?? 0}:${p.replies?.length ?? 0}`
+    )
+    .join('|');
 }
 
 /**
  * Subscribes in real time to all live Locket posts involving `uid`
  * (both 1-account shared household posts and 2-account cross-Google posts).
- * Uses a single zero-composite-index query for fastest possible delivery.
+ * Uses includeMetadataChanges + structural fingerprint deduping for instant UI sync
+ * without redundant React re-renders.
  */
 export function subscribeLiveLocketPostsFs(
   uid: string,
-  onUpdate: (posts: LocketPost[]) => void,
+  onUpdate: (posts: LocketPost[], meta: LiveLocketSnapshotMeta) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
   const q = query(
     collection(db, 'liveLocketPosts'),
     where('participantUids', 'array-contains', uid)
   );
+  let lastFingerprint = '';
+  let lastPendingState: boolean | null = null;
+
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snap) => {
       const items = snap.docs
         .map((d) => mapLiveLocketDoc(d.data() as Record<string, unknown>, d.id))
         .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
-      onUpdate(items);
+
+      const fingerprint = buildLiveLocketFingerprint(items);
+      const hasPendingWrites = snap.metadata.hasPendingWrites;
+      const fromCache = snap.metadata.fromCache;
+
+      // Skip identical metadata-only echo snapshots so UI stays completely smooth
+      if (fingerprint === lastFingerprint && lastPendingState === hasPendingWrites) {
+        return;
+      }
+      lastFingerprint = fingerprint;
+      lastPendingState = hasPendingWrites;
+
+      onUpdate(items, { hasPendingWrites, fromCache });
     },
     (error) => {
       try {
@@ -337,6 +424,15 @@ export async function publishLiveLocketPostFs(params: {
         : '',
       favoritedByRole: params.initialFavorite ? ('family' as const) : ('' as const),
       favoritedByName: params.initialFavorite ? cleanSenderName : '',
+      liked: Boolean(params.initialFavorite),
+      likedBy: params.initialFavorite
+        ? {
+            uid: params.senderUid,
+            displayName: cleanSenderName,
+            role: 'family' as const,
+          }
+        : null,
+      likedAt: params.initialFavorite ? serverTimestamp() : null,
       createdAtLabel: clampStr(params.createdAtLabel, 40, `${formatShortClock()} hôm nay`),
       createdAtMs: params.createdAtMs,
       createdAt: serverTimestamp(),
@@ -415,12 +511,14 @@ export async function appendLiveLocketVoiceReplyFs(
 }
 
 /**
- * Toggles the real-time favorite keepsake status on a live Locket post so
- * both Ông Bà and Con cháu see the saved keepsake status immediately.
+ * Toggles the real-time liked & favorite keepsake status on a live Locket post so
+ * both Ông Bà and Con cháu see the saved heart state immediately with canonical
+ * `liked`, `likedBy: { uid, displayName, role }`, and server `likedAt` timestamp.
  */
 export async function toggleLiveLocketFavoriteFs(params: {
   postId: string;
   isFavorite: boolean;
+  actorUid: string;
   actorRole: LocketFavoriteActorRole;
   actorName: string;
   favoritedAtMs: number;
@@ -429,15 +527,26 @@ export async function toggleLiveLocketFavoriteFs(params: {
 }): Promise<void> {
   const path = `liveLocketPosts/${params.postId}`;
   try {
-    const cleanActorName = params.isFavorite
-      ? clampStr(params.actorName, 60, params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình')
+    const nextLiked = Boolean(params.isFavorite);
+    const cleanActorName = nextLiked
+      ? clampStr(params.actorName, 60, params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình') ||
+        (params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình')
       : '';
     const basePatch = {
-      isFavorite: Boolean(params.isFavorite),
-      favoritedAtMs: params.isFavorite ? Math.max(0, Math.round(params.favoritedAtMs)) : 0,
-      favoritedAtLabel: params.isFavorite ? clampStr(params.favoritedAtLabel, 40) : '',
-      favoritedByRole: params.isFavorite ? params.actorRole : '',
+      isFavorite: nextLiked,
+      favoritedAtMs: nextLiked ? Math.max(0, Math.round(params.favoritedAtMs)) : 0,
+      favoritedAtLabel: nextLiked ? clampStr(params.favoritedAtLabel, 40) : '',
+      favoritedByRole: nextLiked ? params.actorRole : '',
       favoritedByName: cleanActorName,
+      liked: nextLiked,
+      likedBy: nextLiked
+        ? {
+            uid: params.actorUid,
+            displayName: cleanActorName,
+            role: params.actorRole,
+          }
+        : null,
+      likedAt: nextLiked ? serverTimestamp() : null,
       updatedAt: serverTimestamp(),
     };
 

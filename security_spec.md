@@ -52,6 +52,11 @@
     -> Denied because `allow update` freezes `imageUrl`, `caption`, `voiceAudioUrl`, `senderUid`, `recipientUid`, `participantUids`, and restricts `affectedKeys().hasOnly(...)` strictly to allowed action fields.
 18. **DD-18 Favorite Keepsake Value Poisoning or Non-Participant Heart Toggle** (`UPDATE /liveLocketPosts/live_1` setting `favoritedByRole: "admin"` or 500-char `favoritedByName` or updating as non-participant `attackerC`):
     -> Denied because `isValidLiveLocketPost` restricts `isFavorite is bool`, `favoritedAtMs >= 0`, `favoritedAtLabel <= 40`, `favoritedByRole in ['', 'senior', 'family']`, `favoritedByName <= 60`, and `allow update` enforces `request.auth.uid in existing().participantUids`.
+19. **DD-19 Spoofed `likedBy.uid` or Client-Forged `likedAt` Timestamp** (`UPDATE /liveLocketPosts/live_1` setting `liked: true`, `likedBy: { uid: "victimUid", displayName: "Fake", role: "senior" }`, or client-provided `likedAt != request.time`):
+    -> Denied because `isValidLikedBy` validates exact keys (`uid`, `displayName`, `role`) and bounds, and the like update branch requires `incoming().likedBy.uid == request.auth.uid && incoming().likedAt == request.time`.
+20. **DD-20 Inconsistent Unlike Payload or Shadow Field in `likedBy`** (`UPDATE /liveLocketPosts/live_1` setting `liked: false` while leaving `likedBy != null` or injecting extra key inside `likedBy`):
+    -> Denied because `isValidLikedBy` enforces `keys().hasOnly(['uid', 'displayName', 'role'])` and the unlike state invariant requires `liked == false ==> (likedBy == null && likedAt == null)`.
+
 
 
 

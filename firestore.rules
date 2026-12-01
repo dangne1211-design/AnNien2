@@ -215,6 +215,32 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLikedBy(val) {
+      return val is map &&
+        val.keys().hasAll(['uid', 'displayName', 'role']) &&
+        val.keys().hasOnly(['uid', 'displayName', 'role']) &&
+        isValidId(val.uid) &&
+        isBoundedString(val.displayName, 1, 60) &&
+        val.role in ['senior', 'family'];
+    }
+
+    function isValidLikedFields(data) {
+      return (!('liked' in data) || data.liked is bool) &&
+        (!('likedBy' in data) || data.likedBy == null || isValidLikedBy(data.likedBy)) &&
+        (!('likedAt' in data) || data.likedAt == null || data.likedAt is timestamp) &&
+        (!('liked' in data) || (
+          (data.liked == true && ('likedBy' in data) && data.likedBy != null && ('likedAt' in data) && data.likedAt is timestamp) ||
+          (data.liked == false && (!('likedBy' in data) || data.likedBy == null) && (!('likedAt' in data) || data.likedAt == null))
+        ));
+    }
+
+    function isValidLikeTransition(data) {
+      return (!('liked' in data)) || (
+        (data.liked == true && data.likedBy.uid == request.auth.uid && data.likedAt == request.time) ||
+        (data.liked == false && data.likedBy == null && data.likedAt == null)
+      );
+    }
+
     function isValidLocketPost(data, postId, userId) {
       return data.keys().hasAll([
           'id', 'ownerId', 'imageUrl', 'caption', 'senderName', 'senderRelation',
@@ -225,7 +251,8 @@ service cloud.firestore {
           'id', 'ownerId', 'imageUrl', 'caption', 'senderName', 'senderRelation',
           'senderAvatar', 'createdAtLabel', 'voiceAudioUrl', 'voiceDurationSec',
           'replies', 'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
-          'favoritedByRole', 'favoritedByName', 'createdAt', 'updatedAt'
+          'favoritedByRole', 'favoritedByName', 'liked', 'likedBy', 'likedAt',
+          'createdAt', 'updatedAt'
         ]) &&
         data.id == postId &&
         isValidId(data.id) &&
@@ -245,6 +272,7 @@ service cloud.firestore {
         (!('favoritedAtLabel' in data) || isBoundedString(data.favoritedAtLabel, 0, 40)) &&
         (!('favoritedByRole' in data) || data.favoritedByRole in ['', 'senior', 'family']) &&
         (!('favoritedByName' in data) || isBoundedString(data.favoritedByName, 0, 60)) &&
+        isValidLikedFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -803,7 +831,8 @@ service cloud.firestore {
           'senderName', 'senderRelation', 'senderAvatar', 'recipientUid', 'recipientName',
           'imageUrl', 'caption', 'voiceAudioUrl', 'voiceDurationSec', 'replies',
           'seenByRecipientAtMs', 'seenByRecipientLabel', 'isFavorite', 'favoritedAtMs',
-          'favoritedAtLabel', 'favoritedByRole', 'favoritedByName', 'createdAtLabel',
+          'favoritedAtLabel', 'favoritedByRole', 'favoritedByName',
+          'liked', 'likedBy', 'likedAt', 'createdAtLabel',
           'createdAtMs', 'createdAt', 'updatedAt'
         ]) &&
         data.id == postId &&
@@ -839,6 +868,7 @@ service cloud.firestore {
         (!('favoritedAtLabel' in data) || isBoundedString(data.favoritedAtLabel, 0, 40)) &&
         (!('favoritedByRole' in data) || data.favoritedByRole in ['', 'senior', 'family']) &&
         (!('favoritedByName' in data) || isBoundedString(data.favoritedByName, 0, 60)) &&
+        isValidLikedFields(data) &&
         isBoundedString(data.createdAtLabel, 0, 40) &&
         data.createdAtMs is number && data.createdAtMs >= 0 &&
         data.createdAt is timestamp &&
@@ -984,6 +1014,7 @@ service cloud.firestore {
 
         allow create: if isVerifiedUser() && isValidId(userId) && isValidId(postId) &&
           isValidLocketPost(incoming(), postId, userId) &&
+          isValidLikeTransition(incoming()) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           (isOwner(userId) || isAdmin()) &&
@@ -1005,10 +1036,14 @@ service cloud.firestore {
               isOwner(userId) &&
               (
                 incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'updatedAt']) ||
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
-                  'favoritedByRole', 'favoritedByName', 'updatedAt'
-                ])
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+                    'favoritedByRole', 'favoritedByName',
+                    'liked', 'likedBy', 'likedAt', 'updatedAt'
+                  ]) &&
+                  isValidLikeTransition(incoming())
+                )
               )
             )
           ) &&
@@ -1672,6 +1707,7 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser() && isValidId(postId) &&
         isValidLiveLocketPost(incoming(), postId) &&
+        isValidLikeTransition(incoming()) &&
         incoming().senderUid == request.auth.uid &&
         (request.auth.uid in incoming().participantUids) &&
         incoming().seenByRecipientAtMs == 0 &&
@@ -1711,17 +1747,25 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'replies', 'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
               ]) ||
-              // Action 4: Toggle favorite keepsake (by Elder or Family participant)
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
-                'favoritedByRole', 'favoritedByName', 'updatedAt'
-              ]) ||
-              // Action 5: Toggle favorite keepsake and mark seen atomically on Elder overlay
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
-                'favoritedByRole', 'favoritedByName',
-                'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
-              ])
+              // Action 4: Toggle real-time like / favorite keepsake (by Elder or Family participant)
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+                  'favoritedByRole', 'favoritedByName',
+                  'liked', 'likedBy', 'likedAt', 'updatedAt'
+                ]) &&
+                isValidLikeTransition(incoming())
+              ) ||
+              // Action 5: Toggle real-time like / favorite keepsake and mark seen atomically on Elder overlay
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+                  'favoritedByRole', 'favoritedByName',
+                  'liked', 'likedBy', 'likedAt',
+                  'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
+                ]) &&
+                isValidLikeTransition(incoming())
+              )
             )
           )
         );

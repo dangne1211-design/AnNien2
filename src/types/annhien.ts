@@ -23,6 +23,12 @@ export interface LocketRecipientTarget {
 
 export type LocketFavoriteActorRole = 'senior' | 'family';
 
+export interface LocketLikedBy {
+  uid: string;
+  displayName: string;
+  role: LocketFavoriteActorRole;
+}
+
 export interface LocketPost {
   id: string;
   imageUrl: string;
@@ -45,7 +51,11 @@ export interface LocketPost {
   seenByRecipientAtMs?: number;
   seenByRecipientLabel?: string;
   createdAtMs?: number;
-  // Real-time favorite keepsake vault metadata
+  // Canonical Firestore real-time heart / like state
+  liked?: boolean;
+  likedBy?: LocketLikedBy | null;
+  likedAtMs?: number | null;
+  // Real-time favorite keepsake vault metadata (kept synced with liked/likedBy/likedAt)
   isFavorite?: boolean;
   favoritedAtMs?: number;
   favoritedAtLabel?: string;
