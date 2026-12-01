@@ -21,6 +21,8 @@ export interface LocketRecipientTarget {
   recipientAvatar?: string;
 }
 
+export type LocketFavoriteActorRole = 'senior' | 'family';
+
 export interface LocketPost {
   id: string;
   imageUrl: string;
@@ -43,6 +45,12 @@ export interface LocketPost {
   seenByRecipientAtMs?: number;
   seenByRecipientLabel?: string;
   createdAtMs?: number;
+  // Real-time favorite keepsake vault metadata
+  isFavorite?: boolean;
+  favoritedAtMs?: number;
+  favoritedAtLabel?: string;
+  favoritedByRole?: LocketFavoriteActorRole | '';
+  favoritedByName?: string;
 }
 
 export type ReminderCategory = 'medicine' | 'activity' | 'meal';

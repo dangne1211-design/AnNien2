@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import {
   LiveLocketDeliveryMode,
+  LocketFavoriteActorRole,
   LocketPost,
   LocketVoiceReply,
 } from '../types/annhien';
@@ -218,6 +219,14 @@ function mapLiveLocketDoc(d: Record<string, unknown>, id: string): LocketPost {
     seenByRecipientAtMs: Number(d.seenByRecipientAtMs || 0),
     seenByRecipientLabel: String(d.seenByRecipientLabel || ''),
     createdAtMs: Number(d.createdAtMs || 0),
+    isFavorite: Boolean(d.isFavorite),
+    favoritedAtMs: Number(d.favoritedAtMs || 0),
+    favoritedAtLabel: String(d.favoritedAtLabel || ''),
+    favoritedByRole:
+      d.favoritedByRole === 'senior' || d.favoritedByRole === 'family'
+        ? d.favoritedByRole
+        : '',
+    favoritedByName: String(d.favoritedByName || ''),
   };
 }
 
@@ -272,6 +281,7 @@ export async function publishLiveLocketPostFs(params: {
   voiceDurationSec?: number;
   createdAtLabel: string;
   createdAtMs: number;
+  initialFavorite?: boolean;
 }): Promise<LocketPost> {
   const path = `liveLocketPosts/${params.id}`;
   try {
@@ -320,6 +330,13 @@ export async function publishLiveLocketPostFs(params: {
       replies: [] as LocketVoiceReply[],
       seenByRecipientAtMs: 0,
       seenByRecipientLabel: '',
+      isFavorite: Boolean(params.initialFavorite),
+      favoritedAtMs: params.initialFavorite ? params.createdAtMs : 0,
+      favoritedAtLabel: params.initialFavorite
+        ? clampStr(params.createdAtLabel, 40, `${formatShortClock()} hôm nay`)
+        : '',
+      favoritedByRole: params.initialFavorite ? ('family' as const) : ('' as const),
+      favoritedByName: params.initialFavorite ? cleanSenderName : '',
       createdAtLabel: clampStr(params.createdAtLabel, 40, `${formatShortClock()} hôm nay`),
       createdAtMs: params.createdAtMs,
       createdAt: serverTimestamp(),
@@ -394,5 +411,46 @@ export async function appendLiveLocketVoiceReplyFs(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Toggles the real-time favorite keepsake status on a live Locket post so
+ * both Ông Bà and Con cháu see the saved keepsake status immediately.
+ */
+export async function toggleLiveLocketFavoriteFs(params: {
+  postId: string;
+  isFavorite: boolean;
+  actorRole: LocketFavoriteActorRole;
+  actorName: string;
+  favoritedAtMs: number;
+  favoritedAtLabel: string;
+  markSeenAlso?: boolean;
+}): Promise<void> {
+  const path = `liveLocketPosts/${params.postId}`;
+  try {
+    const cleanActorName = params.isFavorite
+      ? clampStr(params.actorName, 60, params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình')
+      : '';
+    const basePatch = {
+      isFavorite: Boolean(params.isFavorite),
+      favoritedAtMs: params.isFavorite ? Math.max(0, Math.round(params.favoritedAtMs)) : 0,
+      favoritedAtLabel: params.isFavorite ? clampStr(params.favoritedAtLabel, 40) : '',
+      favoritedByRole: params.isFavorite ? params.actorRole : '',
+      favoritedByName: cleanActorName,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (params.markSeenAlso) {
+      await updateDoc(doc(db, 'liveLocketPosts', params.postId), {
+        ...basePatch,
+        seenByRecipientAtMs: Date.now(),
+        seenByRecipientLabel: formatShortClock(),
+      });
+    } else {
+      await updateDoc(doc(db, 'liveLocketPosts', params.postId), basePatch);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

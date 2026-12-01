@@ -446,6 +446,14 @@ export function subscribeUserWorkspaceFs(
                   ? d.voiceDurationSec
                   : undefined,
               replies: Array.isArray(d.replies) ? (d.replies as LocketVoiceReply[]) : [],
+              isFavorite: Boolean(d.isFavorite),
+              favoritedAtMs: Number(d.favoritedAtMs || 0),
+              favoritedAtLabel: clampStr(d.favoritedAtLabel, 40),
+              favoritedByRole:
+                d.favoritedByRole === 'senior' || d.favoritedByRole === 'family'
+                  ? d.favoritedByRole
+                  : '',
+              favoritedByName: clampStr(d.favoritedByName, 60),
               _ts: toMillis(d.createdAt),
             };
           })
@@ -1151,6 +1159,11 @@ export async function bootstrapUserWorkspaceFs(
         voiceAudioUrl: clampStr(post.voiceAudioUrl || '', 450000),
         voiceDurationSec: clampNum(post.voiceDurationSec, 0, 300, 0),
         replies: Array.isArray(post.replies) ? post.replies.slice(0, 30) : [],
+        isFavorite: Boolean(post.isFavorite),
+        favoritedAtMs: post.isFavorite ? Number(post.favoritedAtMs || Date.now()) : 0,
+        favoritedAtLabel: post.isFavorite ? clampStr(post.favoritedAtLabel || 'Hôm nay', 40) : '',
+        favoritedByRole: post.isFavorite ? (post.favoritedByRole || 'senior') : '',
+        favoritedByName: post.isFavorite ? clampStr(post.favoritedByName || 'Ông Bà', 60) : '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1346,6 +1359,11 @@ export async function resetOrSeedWorkspaceFs(
           voiceAudioUrl: clampStr(post.voiceAudioUrl || '', 450000),
           voiceDurationSec: clampNum(post.voiceDurationSec, 0, 300, 0),
           replies: Array.isArray(post.replies) ? post.replies.slice(0, 30) : [],
+          isFavorite: Boolean(post.isFavorite),
+          favoritedAtMs: post.isFavorite ? Number(post.favoritedAtMs || Date.now()) : 0,
+          favoritedAtLabel: post.isFavorite ? clampStr(post.favoritedAtLabel || 'Hôm nay', 40) : '',
+          favoritedByRole: post.isFavorite ? (post.favoritedByRole || 'senior') : '',
+          favoritedByName: post.isFavorite ? clampStr(post.favoritedByName || 'Ông Bà', 60) : '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1650,6 +1668,35 @@ export async function updateLocketRepliesFs(
   try {
     await updateDoc(doc(db, 'users', uid, 'locketPosts', id), {
       replies: replies.slice(0, 30),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleLegacyLocketFavoriteFs(
+  uid: string,
+  postId: string,
+  params: {
+    isFavorite: boolean;
+    actorRole: 'senior' | 'family';
+    actorName: string;
+    favoritedAtMs: number;
+    favoritedAtLabel: string;
+  }
+): Promise<void> {
+  const id = sanitizeId(postId, 'locket');
+  const path = `users/${uid}/locketPosts/${id}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'locketPosts', id), {
+      isFavorite: Boolean(params.isFavorite),
+      favoritedAtMs: params.isFavorite ? Math.max(0, Math.round(params.favoritedAtMs)) : 0,
+      favoritedAtLabel: params.isFavorite ? clampStr(params.favoritedAtLabel, 40) : '',
+      favoritedByRole: params.isFavorite ? params.actorRole : '',
+      favoritedByName: params.isFavorite
+        ? clampStr(params.actorName, 60, params.actorRole === 'senior' ? 'Ông Bà' : 'Gia đình')
+        : '',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

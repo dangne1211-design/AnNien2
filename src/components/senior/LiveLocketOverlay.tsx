@@ -3,6 +3,7 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
+  Heart,
   Loader2,
   Mic,
   Send,
@@ -26,6 +27,7 @@ interface LiveLocketOverlayProps {
   seniorName: string;
   voicePlaybackRate: number;
   onClose: () => void;
+  onToggleFavorite?: (postId: string) => void;
   onSendVoiceReply: (params: {
     locketPostId: string;
     transcript: string;
@@ -53,6 +55,7 @@ export const LiveLocketOverlay: React.FC<LiveLocketOverlayProps> = ({
   seniorName,
   voicePlaybackRate,
   onClose,
+  onToggleFavorite,
   onSendVoiceReply,
 }) => {
   const [chimeMuted, setChimeMuted] = useState<boolean>(() => isLocketChimeMuted());
@@ -417,6 +420,15 @@ export const LiveLocketOverlay: React.FC<LiveLocketOverlayProps> = ({
                 </button>
               )}
 
+              {post.isFavorite && (
+                <div className="rounded-2xl bg-[#3D1D24] border border-[#F06278]/45 px-4 py-3 flex items-center gap-3 text-[#FFE4E9]">
+                  <Heart className="w-5 h-5 fill-[#F06278] text-[#F06278] shrink-0" />
+                  <p className="text-base font-bold leading-snug">
+                    Đã tự động lưu vào mục Kỷ niệm yêu thích để Ông/Bà xem lại bất cứ lúc nào.
+                  </p>
+                </div>
+              )}
+
               {replySentSuccess && (
                 <div className="rounded-2xl bg-[#1E4625] border border-[#4CAF50]/45 px-4 py-3.5 flex items-center gap-3 text-[#E8F8EA]">
                   <CheckCircle2 className="w-6 h-6 text-[#7EE286] shrink-0" />
@@ -506,11 +518,31 @@ export const LiveLocketOverlay: React.FC<LiveLocketOverlayProps> = ({
                 </button>
               )}
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                {onToggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(post.id)}
+                    aria-pressed={Boolean(post.isFavorite)}
+                    className={`min-h-[54px] px-4 rounded-2xl text-base font-extrabold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all active:scale-[0.98] ${
+                      post.isFavorite
+                        ? 'bg-[#D83A52] hover:bg-[#BE2F45] text-white shadow-md'
+                        : 'bg-white/14 hover:bg-white/22 text-[#FFE8EC] border border-white/20'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-5 h-5 shrink-0 ${
+                        post.isFavorite ? 'fill-white text-white' : 'text-[#FF9EB0]'
+                      }`}
+                    />
+                    <span>{post.isFavorite ? 'Đã lưu tim' : 'Thả tim'}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowQuickReplies((v) => !v)}
-                  className="min-h-[52px] px-4 rounded-2xl bg-white/10 hover:bg-white/16 text-[#E6DDD0] text-sm font-bold whitespace-nowrap shrink-0 transition-colors"
+                  className="min-h-[54px] px-3.5 rounded-2xl bg-white/10 hover:bg-white/16 text-[#E6DDD0] text-sm font-bold whitespace-nowrap shrink-0 transition-colors"
                 >
                   {showQuickReplies ? 'Ẩn câu mẫu' : 'Câu mẫu'}
                 </button>
@@ -521,7 +553,7 @@ export const LiveLocketOverlay: React.FC<LiveLocketOverlayProps> = ({
                     cancelRecording();
                     onClose();
                   }}
-                  className="flex-1 min-h-[52px] rounded-2xl bg-[#FAF6EE] hover:bg-[#EFE7DA] text-[#231F1C] text-lg font-extrabold transition-colors"
+                  className="flex-1 min-h-[54px] rounded-2xl bg-[#FAF6EE] hover:bg-[#EFE7DA] text-[#231F1C] text-base sm:text-lg font-extrabold whitespace-nowrap transition-colors"
                 >
                   Đã xem · Quay lại
                 </button>

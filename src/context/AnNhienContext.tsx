@@ -79,6 +79,7 @@ import {
   submitFamilyRecheckFs,
   submitShiftReportFs,
   subscribeUserWorkspaceFs,
+  toggleLegacyLocketFavoriteFs,
   triggerDisputeRecheckFs,
   updateAccountRoleFs,
   updateConnectionPrivacyModeFs,
@@ -106,6 +107,7 @@ import {
   playGentleLocketChime,
   publishLiveLocketPostFs,
   subscribeLiveLocketPostsFs,
+  toggleLiveLocketFavoriteFs,
 } from '../lib/liveLocketRepo';
 import {
   AppMode,
@@ -121,6 +123,7 @@ import {
   FriendConnectionChannel,
   FriendConnectionStatus,
   GroundingPlaceLink,
+  LocketFavoriteActorRole,
   LocketPost,
   LocketRecipientTarget,
   LocketVoiceReply,
@@ -194,6 +197,7 @@ interface AnNhienContextValue {
   }) => Promise<{ ok: boolean; error?: string }>;
   resetUserProfileToGoogle: () => Promise<{ ok: boolean; error?: string }>;
   locketPosts: LocketPost[];
+  favoriteLocketPosts: LocketPost[];
   reminders: Reminder[];
   companions: CompanionProfile[];
   shifts: CompanionShift[];
@@ -279,7 +283,13 @@ interface AnNhienContextValue {
     senderRelation: string,
     senderAvatar: string,
     voice?: { audioUrl: string; durationSec: number },
-    target?: LocketRecipientTarget
+    target?: LocketRecipientTarget,
+    options?: { markAsFavorite?: boolean }
+  ) => void;
+  toggleLocketFavorite: (
+    postId: string,
+    actorRole?: LocketFavoriteActorRole,
+    actorNameOverride?: string
   ) => void;
   addLocketVoiceReply: (params: {
     locketPostId: string;
@@ -1481,29 +1491,6 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [appMode, activeRole, pendingDemoIncomingLocket]);
 
-  // Keep incomingLiveLocket synced with live replies/updates while overlay is open
-  useEffect(() => {
-    if (!incomingLiveLocket) return;
-    const latest = liveLocketPosts.find((p) => p.id === incomingLiveLocket.id);
-    if (latest && latest !== incomingLiveLocket) {
-      setIncomingLiveLocket(latest);
-    }
-  }, [liveLocketPosts, incomingLiveLocket]);
-
-  const dismissIncomingLiveLocket = useCallback(() => {
-    setIncomingLiveLocket(null);
-  }, []);
-
-  const openLiveLocketShowcase = useCallback(
-    (post: LocketPost) => {
-      setIncomingLiveLocket(post);
-      if (appMode === 'real' && post.isLiveSync && !post.seenByRecipientAtMs) {
-        void markLiveLocketSeenFs(post.id);
-      }
-    },
-    [appMode]
-  );
-
   // Unified Locket feed (Real-time liveLocketPosts merged ahead of legacy posts)
   const mergedLocketPosts = useMemo(() => {
     if (appMode !== 'real') return locketPosts;
@@ -1523,6 +1510,39 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     return combined;
   }, [appMode, liveLocketPosts, locketPosts]);
+
+  // Favorite keepsake vault sorted newest-favorited first
+  const favoriteLocketPosts = useMemo(() => {
+    return mergedLocketPosts
+      .filter((p) => Boolean(p.isFavorite))
+      .sort(
+        (a, b) =>
+          (b.favoritedAtMs ?? b.createdAtMs ?? 0) - (a.favoritedAtMs ?? a.createdAtMs ?? 0)
+      );
+  }, [mergedLocketPosts]);
+
+  // Keep incomingLiveLocket synced with live replies & favorite toggles while overlay is open
+  useEffect(() => {
+    if (!incomingLiveLocket) return;
+    const latest = mergedLocketPosts.find((p) => p.id === incomingLiveLocket.id);
+    if (latest && latest !== incomingLiveLocket) {
+      setIncomingLiveLocket(latest);
+    }
+  }, [mergedLocketPosts, incomingLiveLocket]);
+
+  const dismissIncomingLiveLocket = useCallback(() => {
+    setIncomingLiveLocket(null);
+  }, []);
+
+  const openLiveLocketShowcase = useCallback(
+    (post: LocketPost) => {
+      setIncomingLiveLocket(post);
+      if (appMode === 'real' && post.isLiveSync && !post.seenByRecipientAtMs) {
+        void markLiveLocketSeenFs(post.id);
+      }
+    },
+    [appMode]
+  );
 
   // Automatically index signed-in user's email & phone hashes for Google Contacts & direct lookup
   useEffect(() => {
@@ -2013,7 +2033,8 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     senderRelation,
     senderAvatar,
     voice,
-    target
+    target,
+    options
   ) => {
     const cleanCaption =
       caption.trim() ||
@@ -2027,6 +2048,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nowMs = Date.now();
     const createdAtLabel = `${getCurrentTimeHHMM()} hôm nay`;
     const newId = `locket_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+    const initialFavorite = Boolean(options?.markAsFavorite);
 
     const isTwoAccounts =
       isRealAuthed &&
@@ -2066,6 +2088,11 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       seenByRecipientAtMs: 0,
       seenByRecipientLabel: '',
       createdAtMs: nowMs,
+      isFavorite: initialFavorite,
+      favoritedAtMs: initialFavorite ? nowMs : 0,
+      favoritedAtLabel: initialFavorite ? createdAtLabel : '',
+      favoritedByRole: initialFavorite ? 'family' : '',
+      favoritedByName: initialFavorite ? senderName : '',
     };
 
     if (isRealAuthed && userUid) {
@@ -2074,9 +2101,11 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
       liveLocketWatermarkRef.current = Math.max(liveLocketWatermarkRef.current, nowMs);
       bumpBadge(['senior']);
       showToast(
-        isTwoAccounts
-          ? `Đang gửi ảnh Locket tức thì tới ${resolvedRecipientName}...`
-          : 'Đã đẩy ảnh Locket thời gian thực sang máy Ông Bà!',
+        initialFavorite
+          ? `Đã đẩy ảnh & tự động lưu vào Kỷ niệm yêu thích của ${resolvedRecipientName}!`
+          : isTwoAccounts
+            ? `Đang gửi ảnh Locket tức thì tới ${resolvedRecipientName}...`
+            : 'Đã đẩy ảnh Locket thời gian thực sang máy Ông Bà!',
         'safe'
       );
 
@@ -2095,6 +2124,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         voiceDurationSec: voice?.durationSec,
         createdAtLabel,
         createdAtMs: nowMs,
+        initialFavorite,
       }).catch(handleFsMutationError);
       return;
     }
@@ -2104,11 +2134,115 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPendingDemoIncomingLocket(newPost);
     bumpBadge(['senior']);
     showToast(
-      voice
-        ? `Đã gửi ảnh & voice của ${senderName} lên Locket Ông Sơn (chuyển sang giao diện Ông Bà để xem bật toàn màn hình)`
-        : 'Đã gửi ảnh & lời nhắn tới Locket Ông Sơn (chuyển sang Ông Bà để xem bật toàn màn hình)',
+      initialFavorite
+        ? `Đã gửi & ghim vào Kỷ niệm yêu thích của Ông Sơn (chuyển sang Ông Bà để xem ngay)`
+        : voice
+          ? `Đã gửi ảnh & voice của ${senderName} lên Locket Ông Sơn (chuyển sang giao diện Ông Bà để xem bật toàn màn hình)`
+          : 'Đã gửi ảnh & lời nhắn tới Locket Ông Sơn (chuyển sang Ông Bà để xem bật toàn màn hình)',
       'safe'
     );
+  };
+
+  const toggleLocketFavorite: AnNhienContextValue['toggleLocketFavorite'] = (
+    postId,
+    actorRole,
+    actorNameOverride
+  ) => {
+    const target = mergedLocketPosts.find((p) => p.id === postId);
+    if (!target) return;
+
+    const nextFav = !Boolean(target.isFavorite);
+    const resolvedRole: LocketFavoriteActorRole =
+      actorRole ?? (activeRole === 'senior' ? 'senior' : 'family');
+    const defaultActorName =
+      resolvedRole === 'senior'
+        ? userProfile.isSignedIn || userProfile.isCustomName
+          ? userProfile.displayName || 'Ông Bà'
+          : 'Ông Sơn'
+        : userProfile.isSignedIn || userProfile.isCustomName
+          ? userProfile.displayName || 'Gia đình'
+          : 'Anh Bửu';
+    const resolvedActorName = actorNameOverride?.trim() || defaultActorName;
+    const nowMs = Date.now();
+    const nowLabel = `${getCurrentTimeHHMM()} hôm nay`;
+
+    const applyPatch = (post: LocketPost, isFav: boolean): LocketPost => ({
+      ...post,
+      isFavorite: isFav,
+      favoritedAtMs: isFav ? nowMs : 0,
+      favoritedAtLabel: isFav ? nowLabel : '',
+      favoritedByRole: isFav ? resolvedRole : '',
+      favoritedByName: isFav ? resolvedActorName : '',
+      ...(isFav && resolvedRole === 'senior' && post.isLiveSync && !post.seenByRecipientAtMs
+        ? {
+            seenByRecipientAtMs: nowMs,
+            seenByRecipientLabel: getCurrentTimeHHMM(),
+          }
+        : {}),
+    });
+
+    const previousSnapshot: LocketPost = { ...target };
+    const isLive = Boolean(target.isLiveSync) && liveLocketPosts.some((p) => p.id === postId);
+
+    if (isLive) {
+      setLiveLocketPosts((prev) =>
+        prev.map((p) => (p.id === postId ? applyPatch(p, nextFav) : p))
+      );
+    } else {
+      setLocketPosts((prev) =>
+        prev.map((p) => (p.id === postId ? applyPatch(p, nextFav) : p))
+      );
+    }
+
+    if (nextFav) {
+      showToast(
+        resolvedRole === 'senior'
+          ? 'Đã thả tim & tự động lưu vào mục Kỷ niệm đã lưu!'
+          : 'Đã đánh dấu ảnh đẹp vào Kỷ niệm yêu thích của Ông Bà!',
+        'safe'
+      );
+      if (resolvedRole === 'senior') {
+        bumpBadge(['family']);
+      }
+    } else {
+      showToast('Đã gỡ khỏi Kỷ niệm đã lưu (ảnh vẫn giữ nguyên ở mục Ảnh mới)', 'default');
+    }
+
+    if (isRealAuthed && userUid) {
+      const rollback = (err: unknown) => {
+        if (isLive) {
+          setLiveLocketPosts((prev) =>
+            prev.map((p) => (p.id === postId ? previousSnapshot : p))
+          );
+        } else {
+          setLocketPosts((prev) =>
+            prev.map((p) => (p.id === postId ? previousSnapshot : p))
+          );
+        }
+        handleFsMutationError(err);
+      };
+
+      if (isLive) {
+        void toggleLiveLocketFavoriteFs({
+          postId,
+          isFavorite: nextFav,
+          actorRole: resolvedRole,
+          actorName: resolvedActorName,
+          favoritedAtMs: nowMs,
+          favoritedAtLabel: nowLabel,
+          markSeenAlso:
+            nextFav && resolvedRole === 'senior' && !target.seenByRecipientAtMs,
+        }).catch(rollback);
+      } else {
+        void toggleLegacyLocketFavoriteFs(userUid, postId, {
+          isFavorite: nextFav,
+          actorRole: resolvedRole,
+          actorName: resolvedActorName,
+          favoritedAtMs: nowMs,
+          favoritedAtLabel: nowLabel,
+        }).catch(rollback);
+      }
+    }
   };
 
   const addLocketVoiceReply: AnNhienContextValue['addLocketVoiceReply'] = ({
@@ -4586,6 +4720,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateUserProfile,
         resetUserProfileToGoogle,
         locketPosts: mergedLocketPosts,
+        favoriteLocketPosts,
         reminders,
         companions: liveCompanions,
         shifts,
@@ -4642,6 +4777,7 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         dismissIncomingLiveLocket,
         openLiveLocketShowcase,
         addLocketPost,
+        toggleLocketFavorite,
         addLocketVoiceReply,
         reviewShiftReport,
         ratingDisputes,

@@ -20,6 +20,7 @@ import {
   Phone,
   PhoneOff,
   Pill,
+  Play,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 import { useAnNhien } from '../../context/AnNhienContext';
 import { ASSETS, MEDICAL_ID_ONG_BA } from '../../data/initialData';
+import { resolveLocketPostPhoto } from '../../assets/realPhotos';
 import { SafeImage } from '../SafeImage';
 import {
   AnimatedPageOverlay,
@@ -48,6 +50,7 @@ import { getNameInitials } from '../shared/AvatarEditorPanel';
 import { SeniorDisplaySettingsSheet } from './SeniorDisplaySettingsSheet';
 import { SeniorPillboxCard } from './SeniorPillboxCard';
 import { LiveLocketOverlay } from './LiveLocketOverlay';
+import { FavoriteLocketSlideshowModal } from './FavoriteLocketSlideshowModal';
 import { DirectChatHub } from '../shared/DirectChatHub';
 import { blobToLiveLocketAudioDataUrl } from '../../lib/liveLocketRepo';
 
@@ -85,6 +88,7 @@ export const SeniorView: React.FC = () => {
     appMode,
     isDesktopLayout,
     locketPosts,
+    favoriteLocketPosts,
     reminders,
     medicationSlots,
     toggleMedicationSlotTaken,
@@ -97,6 +101,7 @@ export const SeniorView: React.FC = () => {
     incomingLiveLocket,
     dismissIncomingLiveLocket,
     openLiveLocketShowcase,
+    toggleLocketFavorite,
     addLocketVoiceReply,
     triggerSOS,
     cancelSOS,
@@ -133,6 +138,10 @@ export const SeniorView: React.FC = () => {
   const [activeSection, setActiveSection] = useState<'today' | 'pillbox' | 'family' | 'chat'>('today');
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [locketIndex, setLocketIndex] = useState(0);
+  const [locketSubTab, setLocketSubTab] = useState<'recent' | 'favorites'>('recent');
+  const [slideshowOpen, setSlideshowOpen] = useState(false);
+  const [slideshowInitialIndex, setSlideshowInitialIndex] = useState(0);
+  const [slideshowAutoPlay, setSlideshowAutoPlay] = useState(true);
   const [locketCollapsed, setLocketCollapsed] = useState<boolean>(() => {
     try {
       return window.sessionStorage.getItem('annhien_locket_collapsed') === '1';
@@ -1458,6 +1467,78 @@ export const SeniorView: React.FC = () => {
               )}
             </section>
 
+            {/* Locket Family Section Switcher: Ảnh mới | Kỷ niệm đã lưu */}
+            <div className="space-y-4">
+              <div
+                role="tablist"
+                aria-label="Chọn xem ảnh Locket mới hoặc kỷ niệm đã lưu"
+                className={`grid grid-cols-2 gap-2 p-1.5 rounded-[24px] border ${
+                  isNightTheme
+                    ? 'bg-[#26211D] border-[#3F3730]'
+                    : 'bg-[#EFEAE1] border-[#E4DBCC]'
+                }`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={locketSubTab === 'recent'}
+                  onClick={() => setLocketSubTab('recent')}
+                  className={`min-h-[56px] px-3 rounded-[18px] text-base font-extrabold flex items-center justify-center gap-2 whitespace-nowrap transition-all ${
+                    locketSubTab === 'recent'
+                      ? isNightTheme
+                        ? 'bg-[#3D3026] text-white shadow-xs border border-[#FF8A5B]/50'
+                        : 'bg-[#231F1C] text-[#FAF9F6] shadow-xs'
+                      : isNightTheme
+                        ? 'text-[#D6CCC0] hover:bg-[#302923]'
+                        : 'text-[#5A5248] hover:text-[#231F1C]'
+                  }`}
+                >
+                  <span>Ảnh mới</span>
+                  <span
+                    className={`text-sm font-bold tabular-nums ${
+                      locketSubTab === 'recent' ? 'text-[#FF9E75]' : 'text-[#8A7152]'
+                    }`}
+                  >
+                    ({locketPosts.length})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={locketSubTab === 'favorites'}
+                  onClick={() => {
+                    stopReading();
+                    setLocketSubTab('favorites');
+                  }}
+                  className={`min-h-[56px] px-3 rounded-[18px] text-base font-extrabold flex items-center justify-center gap-2 whitespace-nowrap transition-all ${
+                    locketSubTab === 'favorites'
+                      ? 'bg-[#D83A52] text-white shadow-xs'
+                      : isNightTheme
+                        ? 'text-[#D6CCC0] hover:bg-[#302923]'
+                        : 'text-[#5A5248] hover:text-[#231F1C]'
+                  }`}
+                >
+                  <Heart
+                    className={`w-5 h-5 shrink-0 ${
+                      locketSubTab === 'favorites'
+                        ? 'fill-white text-white'
+                        : 'text-[#D83A52]'
+                    }`}
+                  />
+                  <span>Kỷ niệm đã lưu</span>
+                  <span
+                    className={`text-sm font-bold tabular-nums ${
+                      locketSubTab === 'favorites' ? 'text-white/90' : 'text-[#D83A52]'
+                    }`}
+                  >
+                    ({favoriteLocketPosts.length})
+                  </span>
+                </button>
+              </div>
+
+            {locketSubTab === 'recent' ? (
+              <>
             {/* Locket Family Frame (Collapsible or Full) */}
             {currentPost && (
               <section className="card-elevated rounded-[30px] overflow-hidden">
@@ -1494,6 +1575,30 @@ export const SeniorView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      toggleLocketFavorite(currentPost.id, 'senior', activeSeniorName)
+                    }
+                    aria-pressed={Boolean(currentPost.isFavorite)}
+                    aria-label={
+                      currentPost.isFavorite
+                        ? 'Bỏ lưu khỏi Kỷ niệm yêu thích'
+                        : 'Thả tim lưu vào Kỷ niệm yêu thích'
+                    }
+                    className={`min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center transition-colors ${
+                      currentPost.isFavorite
+                        ? 'bg-[#D83A52] text-white'
+                        : 'bg-[#FFF0F2] text-[#D83A52] border border-[#D83A52]/25 hover:bg-[#FFE3E8]'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-5 h-5 ${
+                        currentPost.isFavorite ? 'fill-white text-white' : ''
+                      }`}
+                    />
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleToggleReadLocket}
@@ -1553,6 +1658,32 @@ export const SeniorView: React.FC = () => {
                       )}
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleLocketFavorite(currentPost.id, 'senior', activeSeniorName)
+                          }
+                          aria-pressed={Boolean(currentPost.isFavorite)}
+                          aria-label={
+                            currentPost.isFavorite
+                              ? 'Đã lưu vào Kỷ niệm yêu thích'
+                              : 'Thả tim lưu vào Kỷ niệm'
+                          }
+                          className={`min-h-[40px] px-3 rounded-xl text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition-all shadow-sm active:scale-[0.97] ${
+                            currentPost.isFavorite
+                              ? 'bg-[#D83A52] hover:bg-[#BE2F45] text-white'
+                              : 'bg-black/55 hover:bg-black/75 backdrop-blur-xs text-white'
+                          }`}
+                        >
+                          <Heart
+                            className={`w-4 h-4 shrink-0 ${
+                              currentPost.isFavorite
+                                ? 'fill-white text-white'
+                                : 'text-[#FF9EB0]'
+                            }`}
+                          />
+                          <span>{currentPost.isFavorite ? 'Đã lưu' : 'Thả tim'}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => openLiveLocketShowcase(currentPost)}
@@ -1731,6 +1862,33 @@ export const SeniorView: React.FC = () => {
                 })}
               </p>
 
+              {/* Action 0: One-Tap Favorite Keepsake Button for Ông Bà */}
+              <button
+                type="button"
+                onClick={() =>
+                  toggleLocketFavorite(currentPost.id, 'senior', activeSeniorName)
+                }
+                aria-pressed={Boolean(currentPost.isFavorite)}
+                className={`w-full min-h-[56px] rounded-[20px] px-4 py-3 text-base sm:text-lg font-extrabold flex items-center justify-center gap-2.5 transition-all active:scale-[0.99] ${
+                  currentPost.isFavorite
+                    ? 'bg-[#FCECEF] text-[#B8253E] border-2 border-[#D83A52]/40 hover:bg-[#F9DDE3]'
+                    : 'bg-[#FAF6F0] text-[#231F1C] border border-[#E2D8C8] hover:bg-[#F3ECE1]'
+                }`}
+              >
+                <Heart
+                  className={`w-5 h-5 shrink-0 ${
+                    currentPost.isFavorite
+                      ? 'fill-[#D83A52] text-[#D83A52]'
+                      : 'text-[#D83A52]'
+                  }`}
+                />
+                <span>
+                  {currentPost.isFavorite
+                    ? 'Đã lưu vào Kỷ niệm yêu thích · Chạm để bỏ lưu'
+                    : 'Thả tim · Tự động lưu vào Kỷ niệm yêu thích'}
+                </span>
+              </button>
+
               {/* Action 1: Play Family Real Voice (if attached) OR Vietnamese Voice Read-Aloud */}
               <button
                 type="button"
@@ -1899,6 +2057,142 @@ export const SeniorView: React.FC = () => {
                 </p>
               </section>
             )}
+              </>
+            ) : (
+              /* TAB 3B: KỶ NIỆM ĐÃ LƯU — Lưới ảnh lớn + Trình chiếu toàn màn hình */
+              <section className="card-elevated rounded-[30px] p-5 sm:p-6 space-y-5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xl sm:text-2xl font-extrabold senior-ink leading-tight">
+                      Góc Kỷ Niệm Gia Đình
+                    </h2>
+                    <span className="text-sm font-bold text-[#D83A52] tabular-nums shrink-0">
+                      {favoriteLocketPosts.length} kỷ niệm
+                    </span>
+                  </div>
+                  <p className="text-base text-[#615A52] senior-muted-text leading-snug">
+                    Những khoảnh khắc Ông/Bà đã thả tim hoặc con cháu đánh dấu đẹp được lưu giữ riêng tại đây.
+                  </p>
+                </div>
+
+                {favoriteLocketPosts.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSlideshowInitialIndex(0);
+                        setSlideshowAutoPlay(true);
+                        setSlideshowOpen(true);
+                      }}
+                      className="w-full min-h-[60px] rounded-[20px] bg-[#D83A52] hover:bg-[#BE2F45] active:scale-[0.99] transition-all text-white text-lg font-extrabold flex items-center justify-center gap-2.5 px-5 shadow-sm"
+                    >
+                      <Play className="w-5 h-5 fill-current shrink-0" />
+                      <span>Trình chiếu kỷ niệm toàn màn hình</span>
+                    </button>
+
+                    <div
+                      className={`grid gap-3.5 ${
+                        isDesktopLayout ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      {favoriteLocketPosts.map((favPost, idx) => {
+                        const thumbSrc = favPost.imageUrl || resolveLocketPostPhoto(favPost);
+                        return (
+                          <div
+                            key={favPost.id}
+                            className="group relative rounded-[22px] overflow-hidden border border-[#E5DDD0] bg-[#26201C] shadow-xs"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSlideshowInitialIndex(idx);
+                                setSlideshowAutoPlay(false);
+                                setSlideshowOpen(true);
+                              }}
+                              className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#D83A52]"
+                              aria-label={`Mở xem kỷ niệm từ ${favPost.senderName}`}
+                            >
+                              <div className="relative aspect-[4/3] w-full bg-[#332B25]">
+                                {thumbSrc ? (
+                                  <SafeImage
+                                    src={thumbSrc}
+                                    alt={favPost.caption || `Kỷ niệm từ ${favPost.senderName}`}
+                                    className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center px-3 text-center bg-gradient-to-br from-[#FFF1E6] to-[#F3DFCE] text-[#5A483A] text-sm font-bold">
+                                    {favPost.senderName}
+                                  </div>
+                                )}
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
+
+                                {favPost.voiceAudioUrl && (
+                                  <div className="absolute top-2.5 left-2.5 bg-black/65 backdrop-blur-xs text-white text-[11px] font-bold px-2 py-1 rounded-lg flex items-center gap-1">
+                                    <Volume2 className="w-3 h-3 text-[#FF9E75] shrink-0" />
+                                    <span className="tabular-nums">
+                                      {favPost.voiceDurationSec ?? 3}s
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="absolute inset-x-0 bottom-0 p-3 text-white space-y-0.5">
+                                  <p className="text-sm sm:text-base font-extrabold leading-tight truncate">
+                                    {favPost.senderName}
+                                  </p>
+                                  <p className="text-[11px] sm:text-xs text-white/85 tabular-nums truncate">
+                                    {favPost.favoritedAtLabel || favPost.createdAt}
+                                  </p>
+                                  {favPost.caption && (
+                                    <p className="text-xs text-white/90 line-clamp-1 pt-0.5">
+                                      {favPost.caption}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLocketFavorite(favPost.id, 'senior', activeSeniorName);
+                              }}
+                              aria-label="Bỏ lưu kỷ niệm này"
+                              title="Bỏ lưu kỷ niệm"
+                              className="absolute top-2 right-2 min-w-[40px] min-h-[40px] rounded-xl bg-[#D83A52]/90 hover:bg-[#BE2F45] text-white flex items-center justify-center shadow-sm transition-colors"
+                            >
+                              <Heart className="w-4 h-4 fill-white text-white" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-[24px] bg-[#FAF6F0] border border-[#E5DDD0] p-6 text-center space-y-4">
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FCECEF] text-[#D83A52] flex items-center justify-center">
+                      <Heart className="w-7 h-7" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="text-lg font-extrabold text-[#231F1C]">
+                        Chưa có kỷ niệm nào được lưu giữ
+                      </p>
+                      <p className="text-base text-[#615A52] leading-relaxed">
+                        Khi xem ảnh mới từ con cháu, Ông/Bà chỉ cần chạm nút Thả tim là ảnh sẽ tự động chuyển về đây để xem lại mãi.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLocketSubTab('recent')}
+                      className="w-full min-h-[54px] rounded-[20px] bg-[#231F1C] hover:bg-[#38322D] text-white text-base font-extrabold transition-colors"
+                    >
+                      Xem ảnh mới để thả tim lưu kỷ niệm
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            </div>
 
             {/* Safe Peer & Family Connections Dedicated Card */}
             <section className="card-elevated rounded-[30px] p-6 space-y-4">
@@ -2322,7 +2616,24 @@ export const SeniorView: React.FC = () => {
         seniorName={activeSeniorName}
         voicePlaybackRate={getVoicePlaybackRate(seniorSettings.voiceSpeed)}
         onClose={dismissIncomingLiveLocket}
+        onToggleFavorite={(postId) =>
+          toggleLocketFavorite(postId, 'senior', activeSeniorName)
+        }
         onSendVoiceReply={addLocketVoiceReply}
+      />
+
+      {/* Full-Screen Keepsake Slideshow Modal for Favorite Lockets */}
+      <FavoriteLocketSlideshowModal
+        open={slideshowOpen}
+        posts={favoriteLocketPosts}
+        initialIndex={slideshowInitialIndex}
+        autoPlayDefault={slideshowAutoPlay}
+        voicePlaybackRate={getVoicePlaybackRate(seniorSettings.voiceSpeed)}
+        onClose={() => setSlideshowOpen(false)}
+        onToggleFavorite={(postId) =>
+          toggleLocketFavorite(postId, 'senior', activeSeniorName)
+        }
+        onOpenQuickReply={(post) => openLiveLocketShowcase(post)}
       />
     </div>
   );

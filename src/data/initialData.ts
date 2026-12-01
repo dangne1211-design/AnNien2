@@ -192,6 +192,11 @@ export const INITIAL_LOCKET_POSTS: LocketPost[] = [
     senderRelation: 'Cháu nội',
     senderAvatar: ASSETS.avatarAn,
     createdAt: 'Hôm qua, 19:40',
+    isFavorite: true,
+    favoritedAtMs: Date.now() - 3600_000,
+    favoritedAtLabel: '19:45 hôm qua',
+    favoritedByRole: 'senior',
+    favoritedByName: 'Ông Sơn',
   },
 ];
 

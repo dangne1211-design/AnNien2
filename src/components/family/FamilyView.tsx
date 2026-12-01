@@ -148,7 +148,9 @@ export const FamilyView: React.FC = () => {
     weeklySummaryLoading,
     weeklySummaryError,
     generateWeeklySummary,
+    favoriteLocketPosts,
     addLocketPost,
+    toggleLocketFavorite,
     addReminder,
     reviewShiftReport,
     submitFamilyRecheck,
@@ -201,6 +203,8 @@ export const FamilyView: React.FC = () => {
   const [tab, setTab] = useState<FamilyTab>('dashboard');
   const [careHubTab, setCareHubTab] = useState<'pillbox' | 'reminders'>('pillbox');
   const [bookingSubTab, setBookingSubTab] = useState<BookingSubTab>('new');
+  const [markNewLocketFavorite, setMarkNewLocketFavorite] = useState(false);
+  const [locketHistoryFilter, setLocketHistoryFilter] = useState<'all' | 'favorites'>('all');
   const [quickRebookCompanionId, setQuickRebookCompanionId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const reportsSectionRef = useRef<HTMLElement | null>(null);
@@ -897,11 +901,13 @@ export const FamilyView: React.FC = () => {
           : ASSETS.avatarAn
         : activeFamilyAvatar,
       recordedVoice ?? undefined,
-      activeLocketTarget
+      activeLocketTarget,
+      { markAsFavorite: markNewLocketFavorite }
     );
     setCaption('');
     setSelectedPhotoUrl('');
     setRecordedVoice(null);
+    setMarkNewLocketFavorite(false);
     setMicUnavailableHint(false);
   };
 
@@ -3015,6 +3021,43 @@ export const FamilyView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Family Option: Mark photo as Favorite Keepsake on send */}
+                <button
+                  type="button"
+                  onClick={() => setMarkNewLocketFavorite((v) => !v)}
+                  aria-pressed={markNewLocketFavorite}
+                  className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                    markNewLocketFavorite
+                      ? 'bg-[#FCECEF] border-[#D83A52]/45 text-[#9E1F35]'
+                      : 'bg-[#FAF6EE] border-[#E5DDD0] text-[#4A433C] hover:border-[#D83A52]/35'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Heart
+                      className={`w-4 h-4 shrink-0 ${
+                        markNewLocketFavorite
+                          ? 'fill-[#D83A52] text-[#D83A52]'
+                          : 'text-[#B85A32]'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold leading-tight truncate">
+                        Đánh dấu là Kỷ niệm yêu thích
+                      </p>
+                      <p className="text-[11px] opacity-80 leading-tight mt-0.5 truncate">
+                        Tự động chuyển thẳng vào mục Kỷ niệm đã lưu của Ông Bà
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-extrabold whitespace-nowrap shrink-0 ${
+                      markNewLocketFavorite ? 'text-[#D83A52]' : 'text-[#8B7355]'
+                    }`}
+                  >
+                    {markNewLocketFavorite ? 'Đang bật' : 'Tắt'}
+                  </span>
+                </button>
+
                 <button
                   type="submit"
                   disabled={isRecordingVoice || isTranscribingVoice || compressingPhoto}
@@ -3029,131 +3072,243 @@ export const FamilyView: React.FC = () => {
                 </button>
               </form>
 
-              {/* Recently sent Locket moments with live read status & instant Elder voice replies */}
+              {/* Recently sent Locket moments with live read status, real-time 'Ông Bà đã thích' & instant Elder voice replies */}
               {locketPosts.length > 0 && (
                 <section className="card-elevated rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-extrabold text-[#1F1C19]">
                       Locket đã gửi gần đây
                     </h3>
-                    <span className="text-[11px] font-semibold text-[#5A534B] tabular-nums">
-                      {locketPosts.length} khoảnh khắc
-                    </span>
+                    <div className="flex items-center gap-1 p-0.5 bg-[#EFE9DF] rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => setLocketHistoryFilter('all')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap tabular-nums ${
+                          locketHistoryFilter === 'all'
+                            ? 'bg-[#1F1C19] text-white shadow-2xs'
+                            : 'text-[#5A534B] hover:text-[#1F1C19]'
+                        }`}
+                      >
+                        Tất cả ({locketPosts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocketHistoryFilter('favorites')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-colors whitespace-nowrap tabular-nums ${
+                          locketHistoryFilter === 'favorites'
+                            ? 'bg-[#D83A52] text-white shadow-2xs'
+                            : 'text-[#5A534B] hover:text-[#1F1C19]'
+                        }`}
+                      >
+                        <Heart
+                          className={`w-3 h-3 shrink-0 ${
+                            locketHistoryFilter === 'favorites'
+                              ? 'fill-white text-white'
+                              : 'text-[#D83A52]'
+                          }`}
+                        />
+                        <span>Yêu thích ({favoriteLocketPosts.length})</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {locketPosts.slice(0, 4).map((post) => {
-                      const isPlayingSent = playingSentPostId === post.id;
-                      const latestReply = post.replies?.[0];
+                  {(() => {
+                    const visibleSentPosts =
+                      locketHistoryFilter === 'favorites'
+                        ? favoriteLocketPosts.slice(0, 8)
+                        : locketPosts.slice(0, 6);
+
+                    if (visibleSentPosts.length === 0) {
                       return (
-                        <div
-                          key={post.id}
-                          className="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5DDD0] space-y-2.5"
-                        >
-                          <div className="flex items-start gap-3">
-                            <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-[#E5DDD0]">
-                              <SafeImage
-                                src={resolveLocketPostPhoto(post)}
-                                alt={post.senderName}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                            <div className="flex-1 min-w-0 space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-[#1F1C19] truncate">
-                                  {post.senderName} · {post.createdAt}
-                                </span>
-                                {post.voiceAudioUrl && (
+                        <div className="rounded-xl bg-[#FAF6EE] border border-[#E5DDD0] p-4 text-center space-y-1">
+                          <p className="text-xs font-bold text-[#1F1C19]">
+                            Chưa có ảnh Locket yêu thích nào
+                          </p>
+                          <p className="text-[11px] text-[#5A534B]">
+                            Khi Ông Bà bấm thả tim hoặc bạn đánh dấu ảnh đẹp, kỷ niệm sẽ hiện ngay tại đây.
+                          </p>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-2.5">
+                        {visibleSentPosts.map((post) => {
+                          const isPlayingSent = playingSentPostId === post.id;
+                          const latestReply = post.replies?.[0];
+                          return (
+                            <div
+                              key={post.id}
+                              className="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5DDD0] space-y-2.5"
+                            >
+                              <div className="flex items-start gap-3">
+                                <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-[#E5DDD0]">
+                                  <SafeImage
+                                    src={resolveLocketPostPhoto(post)}
+                                    alt={post.senderName}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-[#1F1C19] truncate">
+                                      {post.senderName} · {post.createdAt}
+                                    </span>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleLocketFavorite(
+                                            post.id,
+                                            'family',
+                                            resolvedSenderName
+                                          )
+                                        }
+                                        aria-pressed={Boolean(post.isFavorite)}
+                                        title={
+                                          post.isFavorite
+                                            ? 'Bỏ đánh dấu ảnh đẹp'
+                                            : 'Đánh dấu ảnh đẹp vào Kỷ niệm Ông Bà'
+                                        }
+                                        className={`min-h-[30px] px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                                          post.isFavorite
+                                            ? 'bg-[#FCECEF] text-[#C8324B] border border-[#D83A52]/35'
+                                            : 'bg-white text-[#5A534B] border border-[#DDD4C6] hover:border-[#D83A52]/40'
+                                        }`}
+                                      >
+                                        <Heart
+                                          className={`w-3 h-3 shrink-0 ${
+                                            post.isFavorite
+                                              ? 'fill-[#D83A52] text-[#D83A52]'
+                                              : 'text-[#8B7355]'
+                                          }`}
+                                        />
+                                        <span>{post.isFavorite ? 'Đã lưu' : 'Lưu đẹp'}</span>
+                                      </button>
+
+                                      {post.voiceAudioUrl && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handlePlaySentPostVoice(post.id, post.voiceAudioUrl)
+                                          }
+                                          className={`min-h-[30px] px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                                            isPlayingSent
+                                              ? 'bg-[#1F1C19] text-white'
+                                              : 'bg-[#F8ECE5] text-[#9D4925] border border-[#E6C5B3]'
+                                          }`}
+                                        >
+                                          {isPlayingSent ? (
+                                            <Square className="w-3 h-3 fill-current" />
+                                          ) : (
+                                            <Volume2 className="w-3 h-3" />
+                                          )}
+                                          <span className="tabular-nums">
+                                            {isPlayingSent
+                                              ? 'Đang phát'
+                                              : `Voice ${post.voiceDurationSec ?? 3}s`}
+                                          </span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <p className="text-xs text-[#4A433C] line-clamp-2 leading-snug">
+                                    {post.caption}
+                                  </p>
+
+                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px]">
+                                    {post.isFavorite && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 font-extrabold tabular-nums ${
+                                          post.favoritedByRole === 'senior'
+                                            ? 'text-[#C8324B]'
+                                            : 'text-[#B85A32]'
+                                        }`}
+                                      >
+                                        <Heart className="w-3.5 h-3.5 fill-current shrink-0" />
+                                        <span>
+                                          {post.favoritedByRole === 'senior'
+                                            ? `${post.favoritedByName || 'Ông Bà'} đã thích${
+                                                post.favoritedAtLabel
+                                                  ? ` · ${post.favoritedAtLabel}`
+                                                  : ''
+                                              }`
+                                            : `Gia đình đã lưu kỷ niệm${
+                                                post.favoritedAtLabel
+                                                  ? ` · ${post.favoritedAtLabel}`
+                                                  : ''
+                                              }`}
+                                        </span>
+                                      </span>
+                                    )}
+
+                                    {post.isLiveSync && (
+                                      <>
+                                        <span className="font-semibold text-[#8B7355]">
+                                          {post.deliveryMode === 'two_accounts'
+                                            ? `Tới: ${post.recipientName || 'Ông Bà'}`
+                                            : 'Chung 1 tài khoản'}
+                                        </span>
+                                        {post.seenByRecipientAtMs &&
+                                        post.seenByRecipientAtMs > 0 ? (
+                                          <span className="inline-flex items-center gap-1 font-bold text-[#2E7D32] tabular-nums">
+                                            <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                            <span>
+                                              Ông Bà đã xem lúc{' '}
+                                              {post.seenByRecipientLabel || 'vừa xong'}
+                                            </span>
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 font-semibold text-[#7D756B]">
+                                            <Check className="w-3.5 h-3.5 shrink-0" />
+                                            <span>Đã đẩy tức thì · Chờ Ông Bà mở xem</span>
+                                          </span>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Real-time Elder voice reply playback right on the sent Locket card */}
+                              {latestReply && (
+                                <div className="rounded-lg bg-[#EEF6F0] border border-[#C9DFCE] px-2.5 py-2 flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-extrabold text-[#2E7D32] truncate">
+                                      {latestReply.senderName} trả lời · {latestReply.createdAt}
+                                    </p>
+                                    <p className="text-xs text-[#231F1C] line-clamp-2 leading-snug mt-0.5">
+                                      “{latestReply.transcript}”
+                                    </p>
+                                  </div>
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      handlePlaySentPostVoice(post.id, post.voiceAudioUrl)
-                                    }
-                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
-                                      isPlayingSent
+                                    onClick={() => void handlePlayVoiceReply(latestReply)}
+                                    className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                                      playingReplyId === latestReply.id
                                         ? 'bg-[#1F1C19] text-white'
-                                        : 'bg-[#F8ECE5] text-[#9D4925] border border-[#E6C5B3]'
+                                        : 'bg-[#2E7D32] hover:bg-[#256628] text-white'
                                     }`}
                                   >
-                                    {isPlayingSent ? (
+                                    {playingReplyId === latestReply.id ? (
                                       <Square className="w-3 h-3 fill-current" />
                                     ) : (
-                                      <Volume2 className="w-3 h-3" />
+                                      <Volume2 className="w-3.5 h-3.5" />
                                     )}
                                     <span className="tabular-nums">
-                                      {isPlayingSent
+                                      {playingReplyId === latestReply.id
                                         ? 'Đang phát'
-                                        : `Voice ${post.voiceDurationSec ?? 3}s`}
+                                        : `Nghe (${latestReply.durationSec}s)`}
                                     </span>
                                   </button>
-                                )}
-                              </div>
-                              <p className="text-xs text-[#4A433C] line-clamp-2 leading-snug">
-                                {post.caption}
-                              </p>
-
-                              {post.isLiveSync && (
-                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px]">
-                                  <span className="font-semibold text-[#8B7355]">
-                                    {post.deliveryMode === 'two_accounts'
-                                      ? `Tới: ${post.recipientName || 'Ông Bà'}`
-                                      : 'Chung 1 tài khoản'}
-                                  </span>
-                                  {post.seenByRecipientAtMs && post.seenByRecipientAtMs > 0 ? (
-                                    <span className="inline-flex items-center gap-1 font-bold text-[#2E7D32] tabular-nums">
-                                      <CheckCheck className="w-3.5 h-3.5 shrink-0" />
-                                      <span>
-                                        Ông Bà đã xem lúc {post.seenByRecipientLabel || 'vừa xong'}
-                                      </span>
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-[#7D756B]">
-                                      <Check className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Đã đẩy tức thì · Chờ Ông Bà mở xem</span>
-                                    </span>
-                                  )}
                                 </div>
                               )}
                             </div>
-                          </div>
-
-                          {/* Real-time Elder voice reply playback right on the sent Locket card */}
-                          {latestReply && (
-                            <div className="rounded-lg bg-[#EEF6F0] border border-[#C9DFCE] px-2.5 py-2 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <p className="text-[11px] font-extrabold text-[#2E7D32] truncate">
-                                  {latestReply.senderName} trả lời · {latestReply.createdAt}
-                                </p>
-                                <p className="text-xs text-[#231F1C] line-clamp-2 leading-snug mt-0.5">
-                                  “{latestReply.transcript}”
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => void handlePlayVoiceReply(latestReply)}
-                                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
-                                  playingReplyId === latestReply.id
-                                    ? 'bg-[#1F1C19] text-white'
-                                    : 'bg-[#2E7D32] hover:bg-[#256628] text-white'
-                                }`}
-                              >
-                                {playingReplyId === latestReply.id ? (
-                                  <Square className="w-3 h-3 fill-current" />
-                                ) : (
-                                  <Volume2 className="w-3.5 h-3.5" />
-                                )}
-                                <span className="tabular-nums">
-                                  {playingReplyId === latestReply.id
-                                    ? 'Đang phát'
-                                    : `Nghe (${latestReply.durationSec}s)`}
-                                </span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </section>
               )}
             </div>

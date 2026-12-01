@@ -224,7 +224,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'ownerId', 'imageUrl', 'caption', 'senderName', 'senderRelation',
           'senderAvatar', 'createdAtLabel', 'voiceAudioUrl', 'voiceDurationSec',
-          'replies', 'createdAt', 'updatedAt'
+          'replies', 'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+          'favoritedByRole', 'favoritedByName', 'createdAt', 'updatedAt'
         ]) &&
         data.id == postId &&
         isValidId(data.id) &&
@@ -239,6 +240,11 @@ service cloud.firestore {
         isBoundedString(data.voiceAudioUrl, 0, 450000) &&
         data.voiceDurationSec is number && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 300 &&
         isMapList(data.replies, 30) &&
+        (!('isFavorite' in data) || data.isFavorite is bool) &&
+        (!('favoritedAtMs' in data) || (data.favoritedAtMs is number && data.favoritedAtMs >= 0)) &&
+        (!('favoritedAtLabel' in data) || isBoundedString(data.favoritedAtLabel, 0, 40)) &&
+        (!('favoritedByRole' in data) || data.favoritedByRole in ['', 'senior', 'family']) &&
+        (!('favoritedByName' in data) || isBoundedString(data.favoritedByName, 0, 60)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -796,8 +802,9 @@ service cloud.firestore {
           'id', 'deliveryMode', 'participantUids', 'senderUid', 'senderDeviceId',
           'senderName', 'senderRelation', 'senderAvatar', 'recipientUid', 'recipientName',
           'imageUrl', 'caption', 'voiceAudioUrl', 'voiceDurationSec', 'replies',
-          'seenByRecipientAtMs', 'seenByRecipientLabel', 'createdAtLabel', 'createdAtMs',
-          'createdAt', 'updatedAt'
+          'seenByRecipientAtMs', 'seenByRecipientLabel', 'isFavorite', 'favoritedAtMs',
+          'favoritedAtLabel', 'favoritedByRole', 'favoritedByName', 'createdAtLabel',
+          'createdAtMs', 'createdAt', 'updatedAt'
         ]) &&
         data.id == postId &&
         isValidId(data.id) &&
@@ -827,6 +834,11 @@ service cloud.firestore {
         isMapList(data.replies, 30) &&
         data.seenByRecipientAtMs is number && data.seenByRecipientAtMs >= 0 &&
         isBoundedString(data.seenByRecipientLabel, 0, 40) &&
+        (!('isFavorite' in data) || data.isFavorite is bool) &&
+        (!('favoritedAtMs' in data) || (data.favoritedAtMs is number && data.favoritedAtMs >= 0)) &&
+        (!('favoritedAtLabel' in data) || isBoundedString(data.favoritedAtLabel, 0, 40)) &&
+        (!('favoritedByRole' in data) || data.favoritedByRole in ['', 'senior', 'family']) &&
+        (!('favoritedByName' in data) || isBoundedString(data.favoritedByName, 0, 60)) &&
         isBoundedString(data.createdAtLabel, 0, 40) &&
         data.createdAtMs is number && data.createdAtMs >= 0 &&
         data.createdAt is timestamp &&
@@ -983,11 +995,21 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().ownerId == existing().ownerId &&
           incoming().id == existing().id &&
+          incoming().imageUrl == existing().imageUrl &&
+          incoming().caption == existing().caption &&
+          incoming().voiceAudioUrl == existing().voiceAudioUrl &&
+          incoming().senderName == existing().senderName &&
           (
             isAdmin() ||
             (
               isOwner(userId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'updatedAt'])
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+                  'favoritedByRole', 'favoritedByName', 'updatedAt'
+                ])
+              )
             )
           ) &&
           exists(/databases/$(database)/documents/users/$(userId));
@@ -1688,6 +1710,17 @@ service cloud.firestore {
               // Action 3: Append quick voice reply and mark seen atomically
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'replies', 'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
+              ]) ||
+              // Action 4: Toggle favorite keepsake (by Elder or Family participant)
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+                'favoritedByRole', 'favoritedByName', 'updatedAt'
+              ]) ||
+              // Action 5: Toggle favorite keepsake and mark seen atomically on Elder overlay
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isFavorite', 'favoritedAtMs', 'favoritedAtLabel',
+                'favoritedByRole', 'favoritedByName',
+                'seenByRecipientAtMs', 'seenByRecipientLabel', 'updatedAt'
               ])
             )
           )

@@ -49,6 +49,9 @@
 16. **DD-16 Cross-Account Locket Eavesdrop or Spoofed Broadcast** (`GET /liveLocketPosts/live_1` as non-participant `attackerC`, or `CREATE /liveLocketPosts/live_2` with `senderUid != request.auth.uid` or pre-populated `seenByRecipientAtMs > 0`):
     -> Denied because `/liveLocketPosts` enforces `request.auth.uid in participantUids`, `incoming().senderUid == request.auth.uid`, and clean initial state (`seenByRecipientAtMs == 0 && replies.size() == 0`).
 17. **DD-17 Live Locket Original Photo / Caption Tampering on Update** (`UPDATE /liveLocketPosts/live_1` altering `imageUrl`, `caption`, or `participantUids` during a reply/seen update):
-    -> Denied because `allow update` freezes `imageUrl`, `caption`, `voiceAudioUrl`, `senderUid`, `recipientUid`, `participantUids`, and restricts `affectedKeys().hasOnly(...)` strictly to `seenByRecipientAtMs`, `seenByRecipientLabel`, `replies`, and `updatedAt`.
+    -> Denied because `allow update` freezes `imageUrl`, `caption`, `voiceAudioUrl`, `senderUid`, `recipientUid`, `participantUids`, and restricts `affectedKeys().hasOnly(...)` strictly to allowed action fields.
+18. **DD-18 Favorite Keepsake Value Poisoning or Non-Participant Heart Toggle** (`UPDATE /liveLocketPosts/live_1` setting `favoritedByRole: "admin"` or 500-char `favoritedByName` or updating as non-participant `attackerC`):
+    -> Denied because `isValidLiveLocketPost` restricts `isFavorite is bool`, `favoritedAtMs >= 0`, `favoritedAtLabel <= 40`, `favoritedByRole in ['', 'senior', 'family']`, `favoritedByName <= 60`, and `allow update` enforces `request.auth.uid in existing().participantUids`.
+
 
 
