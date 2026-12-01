@@ -29,11 +29,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setLoading(false);
-    });
-    return () => unsubscribe();
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        setLoading(false);
+      }
+    };
+
+    // Safety timeout: never trap the app on the boot splash if iframe storage blocks Firebase Auth
+    const fallbackTimer = window.setTimeout(finish, 3500);
+
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = onAuthStateChanged(
+        auth,
+        (firebaseUser) => {
+          setUser(firebaseUser);
+          finish();
+        },
+        () => {
+          setUser(null);
+          finish();
+        }
+      );
+    } catch {
+      setUser(null);
+      finish();
+    }
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe?.();
+    };
   }, []);
 
   const signInWithGoogle = useCallback(async () => {

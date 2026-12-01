@@ -253,14 +253,76 @@ const ActiveRoleViewport: React.FC = () => {
   );
 };
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('An Niên runtime error:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-[100dvh] w-full bg-[#F6F2EA] text-[#1F1C19] flex items-center justify-center p-6">
+          <div className="max-w-sm w-full rounded-2xl bg-[#FFFDFA] border border-[#E5DDD0] p-6 text-center space-y-4">
+            <h1 className="font-serif-editorial text-xl font-bold text-[#1F1C19]">
+              An Niên đang tải lại dữ liệu
+            </h1>
+            <p className="text-xs text-[#5A534B] leading-relaxed">
+              Trình duyệt gặp sự cố tạm thời khi hiển thị giao diện. Bạn hãy tải lại trang để tiếp tục sử dụng bình thường.
+            </p>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full min-h-[44px] rounded-xl bg-[#1F1C19] hover:bg-[#332E29] text-[#FFFDFA] text-xs font-bold transition-colors"
+              >
+                Tải lại ứng dụng
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.localStorage.removeItem('annhien_state_v1');
+                  } catch {
+                    // ignore
+                  }
+                  window.location.reload();
+                }}
+                className="w-full min-h-[42px] rounded-xl bg-[#EFE9DF] hover:bg-[#E5DDD0] text-[#5A534B] text-xs font-bold transition-colors"
+              >
+                Xóa bộ nhớ tạm &amp; Tải lại
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <MotionConfig reducedMotion="user">
-      <AuthProvider>
-        <AnNhienProvider>
-          <ActiveRoleViewport />
-        </AnNhienProvider>
-      </AuthProvider>
-    </MotionConfig>
+    <AppErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <AuthProvider>
+          <AnNhienProvider>
+            <ActiveRoleViewport />
+          </AnNhienProvider>
+        </AuthProvider>
+      </MotionConfig>
+    </AppErrorBoundary>
   );
 }

@@ -1184,6 +1184,11 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let cancelled = false;
     setCloudStateLoaded(false);
 
+    // Safety guard: never leave the user stuck on the boot overlay if /api/state stalls
+    const hydrationTimeout = window.setTimeout(() => {
+      if (!cancelled) setCloudStateLoaded(true);
+    }, 6000);
+
     const loadCloudState = async () => {
       try {
         const res = await authedFetch('/api/state');
@@ -1222,12 +1227,15 @@ export const AnNhienProvider: React.FC<{ children: React.ReactNode }> = ({ child
         showToast(`Xin chào ${greetedName} · Tài khoản độc lập đã sẵn sàng`, 'safe');
       } catch {
         if (!cancelled) setCloudStateLoaded(true);
+      } finally {
+        window.clearTimeout(hydrationTimeout);
       }
     };
 
     loadCloudState();
     return () => {
       cancelled = true;
+      window.clearTimeout(hydrationTimeout);
     };
   }, [
     userUid,
